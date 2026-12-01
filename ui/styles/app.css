@@ -303,6 +303,9 @@ li.CodeMirror-hint-active .h-detail { color: rgba(255, 255, 255, 0.75); }
 .hist-row pre { margin: 4px 0 0 18px; font-family: var(--mono); font-size: 12px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; color: var(--text); max-height: 76px; overflow: hidden; }
 .modal.settings .set-row .th { display: block; font-size: 12px; color: var(--text-3); margin-top: 2px; }
 .modal.settings .set-row { align-items: center; padding: 3px 0; }
+/* A button in a row keeps its own width (the text beside it wraps instead), and doesn't
+   change size when its label does ("Check Now" / "Checking…"). */
+.modal.settings .set-row > .btn { flex: none; white-space: nowrap; min-width: 104px; }
 /* A row whose choices are too wide to sit beside its text: they go underneath. */
 .modal.settings .set-row.stack { flex-direction: column; align-items: flex-start; gap: 7px; padding: 5px 0 8px; }
 
@@ -337,8 +340,13 @@ li.CodeMirror-hint-active .h-detail { color: rgba(255, 255, 255, 0.75); }
 .sidebar-head .app-title > span:last-child { color: var(--accent); }
 .sidebar-head .app-title > .brand-word { color: var(--text); }
 /* A downloaded update, waiting: shown at the top of the object list. */
-#update-banner { display: flex; align-items: center; gap: 10px; margin: 0 0 8px; padding: 9px 10px 9px 12px; border-radius: 10px; background: var(--accent-soft); }
-#update-banner[hidden] { display: none; }
+/* (#update-banner is a fold: see .fold. The box inside it slides down its last few pixels.) */
+.upd-banner {
+  display: flex; align-items: center; gap: 10px; margin: 0 0 8px; padding: 9px 10px 9px 12px; border-radius: 10px; background: var(--accent-soft);
+  transform: translateY(-4px); transition: transform 0.26s cubic-bezier(0.32, 0.72, 0, 1);
+}
+#update-banner:not(.collapsed) .upd-banner { transform: none; }
+@media (prefers-reduced-motion: reduce) { .upd-banner { transition: none; } }
 #update-banner .upd-text { flex: 1; min-width: 0; }
 #update-banner .upd-title { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #update-banner .upd-sub { font-size: 12px; color: var(--text-2); }

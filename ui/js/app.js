@@ -2111,17 +2111,22 @@ function checkForUpdates(manual = false) {
 /** A downloaded update shows at the top of the object list until it is installed. */
 function renderUpdateBanner(st) {
   const host = $("update-banner");
+  const box = host.querySelector(".upd-banner");
   const r = st?.ready;
   if (!r) {
-    host.hidden = true;
-    host.innerHTML = "";
+    // Nothing waiting: it folds away (and is emptied once it has).
+    if (!host.classList.contains("collapsed")) {
+      host.classList.add("collapsed");
+      setTimeout(() => { if (host.classList.contains("collapsed")) box.innerHTML = ""; }, 300);
+    }
     return;
   }
   host.dataset.notes = r.notesUrl;
-  host.innerHTML = `<div class="upd-text"><div class="upd-title">Pear DB ${esc(r.version)} is ready</div><div class="upd-sub">${st.canApply ? `<a data-upd="notes">What's new</a>` : `This copy can't replace itself. <a data-upd="notes">Download it</a>`}</div></div>${st.canApply ? `<button class="btn primary" data-upd="restart">Restart</button>` : ""}`;
-  if (host.hidden) {
-    host.hidden = false;
-    easeIn(host);
+  box.innerHTML = `<div class="upd-text"><div class="upd-title">Pear DB ${esc(r.version)} is ready</div><div class="upd-sub">${st.canApply ? `<a data-upd="notes">What's new</a>` : `This copy can't replace itself. <a data-upd="notes">Download it</a>`}</div></div>${st.canApply ? `<button class="btn primary" data-upd="restart">Restart</button>` : ""}`;
+  // It grows in, pushing what is under it down (as Pear Mail's banners do).
+  if (host.classList.contains("collapsed")) {
+    void host.offsetHeight; // start shut
+    host.classList.remove("collapsed");
   }
 }
 
