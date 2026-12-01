@@ -6,7 +6,7 @@
 
 **A fast, lightweight SQL client for SQL Server, PostgreSQL, MySQL, SQLite and ODBC.**
 
-Windows · macOS · Linux
+Windows · macOS and Linux: build from source (not yet tested)
 
 [![Release](https://img.shields.io/github/v/release/romanmgelman/peardb?style=flat-square&color=0a84ff)](https://github.com/romanmgelman/peardb/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
@@ -33,7 +33,7 @@ Pear DB is a small desktop SQL client in the spirit of SqlDbx: one window, quick
 - **Messages as the server sent them.** `PRINT` output, "Changed database context to …", rows affected per statement and PostgreSQL notices appear in Messages, in order with the results.
 - **Errors point at the line.** A server's "line 3" is mapped back to the line in your editor, even when you ran a selection or a later batch.
 - **Stop.** PostgreSQL and MySQL cancel the statement on the server and keep the session; other engines drop the connection and reconnect on the next run.
-- **Private by design.** Passwords live only in the operating system's store (Windows Credential Manager, macOS Keychain, Secret Service on Linux), never in Pear DB's files.
+- **Private by design.** Passwords live only in the operating system's credential store (Windows Credential Manager), never in Pear DB's files.
 
 ## Install
 
@@ -46,17 +46,17 @@ Pear DB updates itself: new versions download in the background and install when
 > [!NOTE]
 > The executable isn't code-signed yet, so Windows SmartScreen may warn on first launch. Choose **More info → Run anyway**, or [build it yourself](#build-from-source).
 
-Releases carry the Windows executable only for now. On macOS and Linux, build from source; those builds don't update themselves.
+**Downloads are for Windows only.** The code is written to be portable, and macOS and Linux builds are planned, but none has been built or tested yet. You can try building from source there (see below); expect that it may need fixes, and those builds don't update themselves.
 
 ## Build from source
 
-You need a Rust toolchain and Tauri's usual system pieces:
+You need a Rust toolchain and Tauri's usual system pieces. Only the Windows build has been compiled and tested so far; the macOS and Linux rows are where to start, not a promise that it builds.
 
 | Platform | Needs |
 |---|---|
 | Windows 10 / 11 | Rust (MSVC), Visual Studio Build Tools with the C++ workload, the WebView2 runtime (included with Windows 11) |
-| macOS | Rust, Xcode command line tools. For ODBC: `brew install unixodbc` |
-| Linux | Rust, `webkit2gtk-4.1`, `libssl`, `libdbus` and `libsecret` development packages (see [Tauri's prerequisites](https://tauri.app/start/prerequisites/)). For ODBC: `unixodbc-dev` |
+| macOS (untested) | Rust, Xcode command line tools. For ODBC: `brew install unixodbc` |
+| Linux (untested) | Rust, `webkit2gtk-4.1`, `libssl`, `libdbus` and `libsecret` development packages (see [Tauri's prerequisites](https://tauri.app/start/prerequisites/)). For ODBC: `unixodbc-dev` |
 
 ```
 cargo build --release
@@ -87,7 +87,6 @@ Each query tab has a connection and a database, chosen in the two menus before *
 
 ## Keyboard shortcuts
 
-On macOS use ⌘ where this says Ctrl.
 
 | Keys | Action |
 |---|---|
