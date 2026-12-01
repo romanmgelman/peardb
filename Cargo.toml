@@ -1,0 +1,70 @@
+[package]
+name = "peardb"
+version = "0.1.0"
+edition = "2021"
+description = "Pear DB, a fast SQL client"
+authors = ["Roman Gelman"]
+license = "MIT"
+
+[features]
+default = ["odbc"]
+# Generic ODBC connections. Needs an ODBC driver manager: built into Windows; on macOS and
+# Linux install unixODBC first (or build with `--no-default-features`).
+odbc = ["dep:odbc-api"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-window-state = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tokio-util = { version = "0.7", features = ["compat"] }
+futures = "0.3"
+chrono = "0.4"
+dirs = "6"
+getrandom = "0.2"
+# Passwords live in the operating system's own store: Credential Manager on Windows,
+# Keychain on macOS, Secret Service on Linux.
+keyring = { version = "3", features = ["windows-native", "apple-native", "sync-secret-service"] }
+
+# Database drivers. All but ODBC are pure Rust (or bundled), so no client install is needed.
+tiberius = { version = "0.13", default-features = false, features = ["tds73", "chrono", "rust_decimal", "native-tls", "sql-browser-tokio"] }
+tokio-postgres = "0.7"
+postgres-native-tls = "0.5"
+native-tls = "0.2"
+mysql_async = { version = "0.37", default-features = false, features = ["minimal-rust", "native-tls-tls"] }
+rusqlite = { version = "0.42.0", features = ["bundled", "column_decltype"] }
+odbc-api = { version = "30", default-features = false, features = ["odbc_version_3_80"], optional = true }
+rust_xlsxwriter = "0.105.0"
+anyhow = "1.0.105"
+ed25519-dalek = "2"
+sha2 = "0.11.3"
+reqwest = { version = "0.13.5", default-features = false, features = ["native-tls"] }
+
+# "Windows authentication" for SQL Server uses the signed-in Windows user (SSPI).
+[target.'cfg(windows)'.dependencies]
+tiberius = { version = "0.13", default-features = false, features = ["winauth"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Threading"] }
+
+[dev-dependencies]
+tempfile = "3"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
+# Keep debug builds responsive: optimize the dependencies (drivers, TLS, SQLite).
+[profile.dev.package."*"]
+opt-level = 2
+
+# The SQL Server driver with a small patch (marked "Pear DB patch" in vendor/tiberius):
+# it passes on the server's informational messages (PRINT, "Changed database context…")
+# and per-statement row counts, which the published crate reads but keeps to itself.
+[patch.crates-io]
+tiberius = { path = "vendor/tiberius" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true

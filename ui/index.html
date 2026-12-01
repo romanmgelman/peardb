@@ -1,0 +1,105 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pear DB</title>
+  <script src="js/theme-boot.js"></script>
+  <link rel="stylesheet" href="vendor/codemirror/codemirror.min.css">
+  <link rel="stylesheet" href="vendor/codemirror/show-hint.min.css">
+  <link rel="stylesheet" href="vendor/codemirror/dialog.min.css">
+  <link rel="stylesheet" href="styles/tokens.css">
+  <link rel="stylesheet" href="styles/base.css">
+  <link rel="stylesheet" href="styles/app.css">
+</head>
+<body>
+  <!-- Startup splash: shown until the first screen is ready, then fades into the app. -->
+  <div id="splash" aria-hidden="true"><img src="img/app-icon.png" alt=""></div>
+
+  <!-- First launch: add a connection -->
+  <div class="signin" id="welcome" hidden>
+    <img class="signin-icon" src="img/app-icon.png" alt="">
+    <div id="welcome-host"></div>
+    <p class="signin-note" id="welcome-note"></p>
+  </div>
+
+  <!-- Main app -->
+  <div class="app" id="app" hidden>
+    <section class="list-pane" id="list-pane">
+      <div class="list-head">
+        <div class="sidebar-head list-brand">
+          <div class="app-title"><span class="brand-pear" id="brand-pear"></span><span class="brand-word">Pear</span><span>DB</span></div>
+          <button class="theme-switch" id="btn-theme" role="switch" aria-checked="false" aria-label="Dark mode"></button>
+          <button class="tb-btn" id="btn-settings" title="Settings"></button>
+        </div>
+        <div id="update-banner" hidden></div>
+        <div class="list-toolbar">
+          <div class="title-block" id="list-title-block">
+            <div class="title" id="list-title">Objects</div>
+            <div class="subtitle" id="list-subtitle"></div>
+          </div>
+
+
+        </div>
+        <div class="search" id="search-box">
+          <span id="search-icon"></span>
+          <input id="search" type="text" placeholder="Search objects" spellcheck="false">
+          <button class="clear" id="search-clear" hidden></button>
+        </div>
+      </div>
+      <div class="list-scroll" id="list" tabindex="0"></div>
+      <div class="resizer" id="list-resizer"></div>
+    </section>
+
+    <main class="work" id="work">
+      <div class="tabbar" id="tabbar">
+        <div class="tabs" id="tabs"></div>
+        <button class="tb-btn" id="btn-new-tab" title="New Query"></button>
+      </div>
+      <div class="edit-toolbar" id="edit-toolbar">
+        <button class="tb-btn" id="btn-reconnect" title="Reconnect"></button>
+        <button class="tb-btn" id="btn-refresh" title="Refresh Object List"></button>
+        <button class="pick-btn" id="btn-conn" title="Connection"></button>
+        <button class="pick-btn" id="btn-db" title="Database"></button>
+        <button class="run-btn" id="btn-run"></button>
+        <span class="spacer"></span>
+        <button class="tb-btn" id="btn-history" title="Query History"></button>
+        <button class="tb-btn" id="btn-open" title="Open Script…"></button>
+        <button class="tb-btn" id="btn-save" title="Save Script"></button>
+        <button class="tb-btn" id="btn-more" title="More"></button>
+      </div>
+      <div class="editor-host" id="editor-host"></div>
+      <div class="hresizer" id="split-resizer"></div>
+      <div class="results" id="results">
+        <div class="result-bar" id="result-bar">
+          <div class="result-tabs" id="result-tabs"></div>
+          <span class="spacer"></span>
+          <div class="result-tools" id="result-tools"></div>
+        </div>
+        <div class="result-body" id="result-body"></div>
+      </div>
+      <div class="statusbar" id="statusbar">
+        <span class="st-main" id="st-main"></span>
+        <span class="spacer"></span>
+        <span class="st-item" id="st-sel"></span>
+        <span class="st-item" id="st-pos"></span>
+        <span class="st-item" id="st-conn"></span>
+      </div>
+    </main>
+  </div>
+
+  <script src="vendor/codemirror/codemirror.min.js"></script>
+  <script src="vendor/codemirror/sql.min.js"></script>
+  <script src="vendor/codemirror/show-hint.min.js"></script>
+  <script src="vendor/codemirror/sql-hint.min.js"></script>
+  <script src="vendor/codemirror/matchbrackets.min.js"></script>
+  <script src="vendor/codemirror/closebrackets.min.js"></script>
+  <script src="vendor/codemirror/comment.min.js"></script>
+  <script src="vendor/codemirror/searchcursor.min.js"></script>
+  <script src="vendor/codemirror/dialog.min.js"></script>
+  <script src="vendor/codemirror/search.min.js"></script>
+  <script src="vendor/codemirror/active-line.min.js"></script>
+  <script src="vendor/codemirror/match-highlighter.min.js"></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
