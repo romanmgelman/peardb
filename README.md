@@ -6,7 +6,7 @@
 
 **A fast, lightweight SQL client for SQL Server, PostgreSQL, MySQL, SQLite and ODBC.**
 
-Windows · macOS and Linux: build from source (not yet tested)
+Windows · macOS (Apple Silicon) · Linux: build from source (not yet tested)
 
 [![Release](https://img.shields.io/github/v/release/romanmgelman/peardb?style=flat-square&color=0a84ff)](https://github.com/romanmgelman/peardb/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
@@ -33,9 +33,11 @@ Pear DB is a small desktop SQL client in the spirit of SqlDbx: one window, quick
 - **Messages as the server sent them.** `PRINT` output, "Changed database context to …", rows affected per statement and PostgreSQL notices appear in Messages, in order with the results.
 - **Errors point at the line.** A server's "line 3" is mapped back to the line in your editor, even when you ran a selection or a later batch.
 - **Stop.** PostgreSQL and MySQL cancel the statement on the server and keep the session; other engines drop the connection and reconnect on the next run.
-- **Private by design.** Passwords live only in the operating system's credential store (Windows Credential Manager), never in Pear DB's files.
+- **Private by design.** Passwords live only in the operating system's credential store (Windows Credential Manager, or the Keychain on macOS), never in Pear DB's files.
 
 ## Install
+
+### Windows
 
 1. Download `peardb.exe` from the [latest release](https://github.com/romanmgelman/peardb/releases/latest).
 2. Run it. No installer is needed. It requires the WebView2 runtime, which ships with Windows 11 and most Windows 10 PCs.
@@ -46,16 +48,24 @@ Pear DB updates itself: new versions download in the background and install when
 > [!NOTE]
 > The executable isn't code-signed yet, so Windows SmartScreen may warn on first launch. Choose **More info → Run anyway**, or [build it yourself](#build-from-source).
 
-**Downloads are for Windows only.** The code is written to be portable, and macOS and Linux builds are planned, but none has been built or tested yet. You can try building from source there (see below); expect that it may need fixes, and those builds don't update themselves.
+### macOS (Apple Silicon)
+
+1. Download `PearDB-<version>-macos-arm64.zip` from the [latest release](https://github.com/romanmgelman/peardb/releases/latest) and open it.
+2. Drag **Pear DB** to your Applications folder.
+3. The app isn't notarized by Apple yet, so the first time you open it macOS refuses. Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to the Pear DB message. After that it opens normally.
+
+The Mac version doesn't update itself yet: download the new version from the releases page. ODBC's driver manager is included; you still install the ODBC driver for your database yourself. Intel Macs aren't supported by the download; build from source there.
+
+**Linux:** there's no download yet. You can try building from source (see below); expect that it may need fixes.
 
 ## Build from source
 
-You need a Rust toolchain and Tauri's usual system pieces. Only the Windows build has been compiled and tested so far; the macOS and Linux rows are where to start, not a promise that it builds.
+You need a Rust toolchain and Tauri's usual system pieces. Windows and macOS (Apple Silicon) builds are tested; the Linux row is where to start, not a promise that it builds.
 
 | Platform | Needs |
 |---|---|
 | Windows 10 / 11 | Rust (MSVC), Visual Studio Build Tools with the C++ workload, the WebView2 runtime (included with Windows 11) |
-| macOS (untested) | Rust, Xcode command line tools. For ODBC: `brew install unixodbc` |
+| macOS | Rust, Xcode command line tools. For ODBC: `brew install unixodbc` |
 | Linux (untested) | Rust, `webkit2gtk-4.1`, `libssl`, `libdbus` and `libsecret` development packages (see [Tauri's prerequisites](https://tauri.app/start/prerequisites/)). For ODBC: `unixodbc-dev` |
 
 ```

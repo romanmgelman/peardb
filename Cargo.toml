@@ -32,7 +32,7 @@ getrandom = "0.2"
 keyring = { version = "3", features = ["windows-native", "apple-native", "sync-secret-service"] }
 
 # Database drivers. All but ODBC are pure Rust (or bundled), so no client install is needed.
-tiberius = { version = "0.13", default-features = false, features = ["tds73", "chrono", "rust_decimal", "native-tls", "sql-browser-tokio"] }
+tiberius = { version = "0.13", default-features = false, features = ["tds73", "chrono", "rust_decimal", "sql-browser-tokio"] }
 tokio-postgres = "0.7"
 postgres-native-tls = "0.5"
 native-tls = "0.2"
@@ -44,6 +44,14 @@ anyhow = "1.0.105"
 ed25519-dalek = "2"
 sha2 = "0.11.3"
 reqwest = { version = "0.13.5", default-features = false, features = ["native-tls"] }
+
+# SQL Server's TLS backend. macOS's native TLS (Secure Transport) fails the handshake SQL
+# Server wraps inside TDS ("connection closed via error"), so macOS uses rustls instead.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+tiberius = { version = "0.13", default-features = false, features = ["native-tls"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+tiberius = { version = "0.13", default-features = false, features = ["rustls"] }
 
 # "Windows authentication" for SQL Server uses the signed-in Windows user (SSPI).
 [target.'cfg(windows)'.dependencies]
