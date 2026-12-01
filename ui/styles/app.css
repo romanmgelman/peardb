@@ -41,10 +41,12 @@ kbd { font: inherit; font-size: 12px; padding: 1px 6px; border-radius: 5px; back
 
 /* ---------- Object list ---------- */
 .list-pane .title { user-select: text; }
+/* The object list is the app’s sidebar now: it takes the sidebar’s tone (as in Pear Mail). */
+.list-pane { background: var(--sidebar-bg); }
 .group-head {
   display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 14px 0 10px;
   font-size: 12px; font-weight: 700; color: var(--text-2); cursor: pointer;
-  position: sticky; top: 0; z-index: 2; background: var(--bg); border-bottom: 1px solid var(--sep);
+  position: sticky; top: 0; z-index: 2; background: var(--sidebar-bg); border-bottom: 1px solid var(--sep);
 }
 .group-head .icon { width: 13px; height: 13px; transition: transform 0.22s cubic-bezier(0.32, 0.72, 0, 1); color: var(--text-3); }
 .group-head.collapsed .icon { transform: rotate(-90deg); }
@@ -63,6 +65,12 @@ kbd { font: inherit; font-size: 12px; padding: 1px 6px; border-radius: 5px; back
 .obj-row.selected { background: var(--row-selected-inactive); }
 .list-scroll:focus .obj-row.selected { background: var(--row-selected); color: var(--text-on-accent); }
 .list-scroll:focus .obj-row.selected > .icon, .list-scroll:focus .obj-row.selected .chev, .list-scroll:focus .obj-row.selected .sch { color: rgba(255, 255, 255, 0.85); }
+/* Sections and column lists ease open and shut: a grid row between its content's height
+   and nothing, with a fade (the way Pear Mail's sidebar sections do). */
+.fold { display: grid; grid-template-rows: 1fr; opacity: 1; transition: grid-template-rows 0.26s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.2s ease, visibility 0s; }
+.fold > .fold-in { min-height: 0; overflow: hidden; }
+.fold.collapsed { grid-template-rows: 0fr; opacity: 0; visibility: hidden; transition: grid-template-rows 0.26s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.18s ease, visibility 0s linear 0.26s; }
+@media (prefers-reduced-motion: reduce) { .fold, .fold.collapsed { transition: none; } }
 .obj-cols { padding: 2px 0 6px; border-bottom: 1px solid var(--sep); background: var(--grid-alt); }
 .col-row { display: flex; align-items: baseline; gap: 6px; min-height: 23px; padding: 2px 12px 2px 31px; font-size: 12.5px; }
 .col-row .pk { width: 14px; flex: none; align-self: center; display: flex; color: var(--flag); }
@@ -88,7 +96,17 @@ kbd { font: inherit; font-size: 12px; padding: 1px 6px; border-radius: 5px; back
   min-width: 96px; max-width: 220px; font-size: 13px; color: var(--text-2); cursor: default;
 }
 .tab:hover { background: var(--row-hover); }
-.tab.active { background: var(--bg-elevated); color: var(--text); font-weight: 500; box-shadow: 0 0 0 0.5px var(--sep-strong), 0 1px 3px rgba(0, 0, 0, 0.08); }
+/* A new tab grows in; a closed one (a copy left behind for a moment) shrinks away. */
+@keyframes tab-in { from { max-width: 0; min-width: 0; padding-left: 0; padding-right: 0; opacity: 0; } }
+.tab.tab-in { animation: tab-in 0.22s cubic-bezier(0.32, 0.72, 0, 1) backwards; overflow: hidden; }
+.tab.closing {
+  overflow: hidden; pointer-events: none; padding-left: 0; padding-right: 0; margin-right: -4px; opacity: 0;
+  transition: max-width 0.2s cubic-bezier(0.32, 0.72, 0, 1), min-width 0.2s cubic-bezier(0.32, 0.72, 0, 1), padding 0.2s ease, margin 0.2s ease, opacity 0.15s ease;
+}
+@media (prefers-reduced-motion: reduce) { .tab.tab-in { animation: none; } .tab.closing { transition: none; } }
+/* The selected tab is the editor’s own surface showing through: lighter than the bar in the
+   light theme, darker than it in the dark one. */
+.tab.active { background: var(--editor-bg); color: var(--text); font-weight: 500; box-shadow: 0 0 0 0.5px var(--sep-strong), 0 1px 3px rgba(0, 0, 0, 0.08); }
 .tab .acct-dot { margin: 0; }
 .tab .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab .dirty { width: 6px; height: 6px; border-radius: 50%; background: var(--text-2); flex: none; }

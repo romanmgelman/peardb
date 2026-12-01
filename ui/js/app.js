@@ -342,9 +342,6 @@ function drawObjects() {
   const q = $("search").value.trim().toLowerCase();
   const list = q ? entry.list.filter((o) => (o.schema ? `${o.schema}.${o.name}` : o.name).toLowerCase().includes(q)) : entry.list;
   $("list-subtitle").textContent = `${c.name} · ${q ? `${num(list.length)} of ` : ""}${num(entry.list.length)} object${entry.list.length === 1 ? "" : "s"}`;
-  // The schema is only worth showing when there is more than one, or it isn't the usual one.
-  // A default schema ("dbo.", "public.") in front of every name is noise: it shows only on request.
-  const showSchema = (s) => !!s && (settings.showDefaultSchema || !isDefaultSchema(s));
   let html = "";
   for (const [kind, label] of GROUPS) {
     const items = list.filter((o) => o.kind === kind);
@@ -354,16 +351,8 @@ function drawObjects() {
     if (!items.length && (q || !hasKind)) continue;
     const collapsed = !q && settings.collapsedGroups[kind];
     html += `<div class="group-head${collapsed ? " collapsed" : ""}" data-group="${kind}">${icon("chevronDown")}<span>${label}</span><span class="count">${num(items.length)}</span></div>`;
-    if (collapsed) continue;
-    const shown = items.slice(0, 3000);
-    for (const o of shown) {
-      const k = objKey(o);
-      const open = entry.open.has(k);
-      const expandable = kind === "table" || kind === "view";
-      html += `<div class="obj-row${state.objSel === k ? " selected" : ""}${open ? " open" : ""}" data-k="${esc(k)}" title="${esc(o.schema ? o.schema + "." + o.name : o.name)}"><span class="chev${expandable ? "" : " none"}">${icon("chevronRight")}</span>${icon(KIND_ICON[kind])}<span class="nm">${showSchema(o.schema) ? `<span class="sch">${esc(o.schema)}.</span>` : ""}${esc(o.name)}</span></div>`;
-      if (open) html += columnsHtml(entry.cols[k]);
-    }
-    if (items.length > shown.length) html += `<div class="list-more">Showing the first ${num(shown.length)}. Search to narrow the list.</div>`;
+    // A collapsed section's rows are only built when it is opened (there can be thousands).
+    html += fold("group-items", collapsed ? "" : groupRowsHtml(kind, items, entry), collapsed);
   }
   if (!html) html = `<div class="list-empty"><div class="big">${q ? "No Matches" : "Empty Database"}</div>${q ? "No object's name contains what you typed." : "There are no tables, views or routines here yet."}</div>`;
   const top = host.scrollTop;
@@ -371,7 +360,46 @@ function drawObjects() {
   host.scrollTop = top;
 }
 
-function columnsHtml(cols) {
+/**
+ * Something that eases open and shut (a section's rows, a table's columns): a grid row
+ * going between its content's height and nothing, as Pear Mail's sidebar sections do.
+ */
+function fold(cls, inner, collapsed = false) {
+  return `<div class="fold ${cls}${collapsed ? " collapsed" : ""}"><div class="fold-in">${inner}</div></div>`;
+}
+
+/** Ease a fold shut, then take it out of the page. */
+function foldAway(el) {
+  el.classList.add("collapsed", "leaving");
+  const done = () => el.remove();
+  el.addEventListener("transitionend", (e) => e.target === el && e.propertyName === "grid-template-rows" && done());
+  setTimeout(done, 380);
+}
+
+/** The schema is only worth showing when it isn't the usual one ("dbo.", "public."), unless asked for. */
+const showSchema = (s) => !!s && (settings.showDefaultSchema || !isDefaultSchema(s));
+
+/** The rows of one section (Tables, Views…), with the column lists of the tables that are open. */
+function groupRowsHtml(kind, items, entry) {
+  let html = "";
+  const shown = items.slice(0, 3000);
+  const expandable = kind === "table" || kind === "view";
+  for (const o of shown) {
+    const k = objKey(o);
+    const open = entry.open.has(k);
+    html += `<div class="obj-row${state.objSel === k ? " selected" : ""}${open ? " open" : ""}" data-k="${esc(k)}" title="${esc(o.schema ? o.schema + "." + o.name : o.name)}"><span class="chev${expandable ? "" : " none"}">${icon("chevronRight")}</span>${icon(KIND_ICON[kind])}<span class="nm">${showSchema(o.schema) ? `<span class="sch">${esc(o.schema)}.</span>` : ""}${esc(o.name)}</span></div>`;
+    if (open) html += columnsHtml(entry.cols[k]);
+  }
+  if (items.length > shown.length) html += `<div class="list-more">Showing the first ${num(shown.length)}. Search to narrow the list.</div>`;
+  return html;
+}
+
+/** A table's columns, in a fold under its row. */
+function columnsHtml(cols, collapsed = false) {
+  return fold("obj-cols-wrap", columnsInner(cols), collapsed);
+}
+
+function columnsInner(cols) {
   if (!cols || cols === "loading") return `<div class="obj-cols"><div class="col-row dim"><span class="spinner"></span></div></div>`;
   if (cols.error) return `<div class="obj-cols"><div class="col-row dim">${esc(cols.error)}</div></div>`;
   if (!cols.length) return `<div class="obj-cols"><div class="col-row dim">No columns</div></div>`;
@@ -385,24 +413,57 @@ function findObject(k) {
   return entry?.list?.find((o) => objKey(o) === k);
 }
 
+/** Open or close a table's column list, in place, so it eases rather than jumps. */
 async function toggleColumns(k, open) {
   const { conn, db } = state.browse;
   const entry = state.objects[okey(conn, db)];
   const o = findObject(k);
   if (!entry || !o || (o.kind !== "table" && o.kind !== "view")) return;
   const want = open ?? !entry.open.has(k);
-  if (want) entry.open.add(k);
-  else entry.open.delete(k);
-  if (want && !Array.isArray(entry.cols[k])) {
-    entry.cols[k] = "loading";
-    renderObjects();
-    try {
-      entry.cols[k] = await api.columns(conn, db, o.schema, o.name);
-    } catch (e) {
-      entry.cols[k] = { error: errText(e) };
-    }
+  const rowOf = () => [...$("list").querySelectorAll(".obj-row")].find((r) => r.dataset.k === k);
+  // The fold under a row, if it has one (not one that is already on its way out).
+  const foldOf = (row) => {
+    const f = row?.nextElementSibling;
+    return f?.classList.contains("obj-cols-wrap") && !f.classList.contains("leaving") ? f : null;
+  };
+  const row = rowOf();
+  if (!want) {
+    entry.open.delete(k);
+    row?.classList.remove("open");
+    const f = foldOf(row);
+    if (f) foldAway(f);
+    return;
   }
-  renderObjects();
+  entry.open.add(k);
+  if (!row) return renderObjects(); // (not on screen: a filtered-out or collapsed section)
+  row.classList.add("open");
+  const loaded = Array.isArray(entry.cols[k]);
+  if (!foldOf(row)) {
+    row.insertAdjacentHTML("afterend", columnsHtml(loaded ? entry.cols[k] : "loading", true));
+    const f = row.nextElementSibling;
+    void f.offsetHeight; // start closed
+    f.classList.remove("collapsed");
+    f._openedAt = performance.now();
+  }
+  if (loaded || entry.cols[k] === "loading") return;
+  entry.cols[k] = "loading";
+  try {
+    entry.cols[k] = await api.columns(conn, db, o.schema, o.name);
+  } catch (e) {
+    entry.cols[k] = { error: errText(e) };
+  }
+  // The columns arrived: they take the spinner's place, and the fold eases to their height.
+  const f = foldOf(rowOf());
+  if (!f || !entry.open.has(k)) return;
+  // (If it is still easing open, that movement simply carries on with the new content.)
+  const settled = performance.now() - (f._openedAt || 0) > 300;
+  const from = f.offsetHeight;
+  f.firstElementChild.innerHTML = columnsInner(entry.cols[k]);
+  const to = f.offsetHeight;
+  if (settled && from !== to && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    f.style.overflow = "hidden";
+    f.animate([{ height: from + "px" }, { height: to + "px" }], { duration: 240, easing: "cubic-bezier(0.32, 0.72, 0, 1)" }).finished.finally(() => { f.style.overflow = ""; });
+  }
 }
 
 /** `SELECT` of the first rows, in the engine's dialect. */
@@ -484,8 +545,23 @@ function bindObjects() {
     const gh = e.target.closest(".group-head");
     if (gh) {
       const g = gh.dataset.group;
-      saveSetting("collapsedGroups", { ...settings.collapsedGroups, [g]: !settings.collapsedGroups[g] });
-      return renderObjects();
+      const shut = !settings.collapsedGroups[g];
+      saveSetting("collapsedGroups", { ...settings.collapsedGroups, [g]: shut });
+      // (While searching every section is open whatever its setting says.)
+      const f = gh.nextElementSibling;
+      if ($("search").value.trim() || !f?.classList.contains("group-items")) return renderObjects();
+      // Open or shut in place, so the rows ease instead of the list being redrawn.
+      gh.classList.toggle("collapsed", shut);
+      if (!shut) {
+        const inner = f.firstElementChild;
+        if (!inner.childElementCount) {
+          const entry = state.objects[okey(state.browse.conn, state.browse.db)];
+          if (entry?.list) inner.innerHTML = groupRowsHtml(g, entry.list.filter((o) => o.kind === g), entry);
+        }
+        void f.offsetHeight; // start closed
+      }
+      f.classList.toggle("collapsed", shut);
+      return;
     }
     const row = e.target.closest(".obj-row");
     if (!row) return;
@@ -513,7 +589,7 @@ function bindObjects() {
     if (o) objectMenu(o, { x: e.clientX, y: e.clientY });
   });
   host.addEventListener("keydown", (e) => {
-    const rows = [...host.querySelectorAll(".obj-row")];
+    const rows = [...host.querySelectorAll(".obj-row")].filter((r) => !r.closest(".fold.collapsed")); // (not rows folded away)
     if (!rows.length) return;
     let i = rows.findIndex((r) => r.dataset.k === state.objSel);
     const pick = (n) => {
@@ -640,18 +716,49 @@ async function closeTab(id, { ask = true } = {}) {
   api.closeSession(tab.id);
   api.closeSession("edit:" + tab.id);
   const i = state.tabs.indexOf(tab);
+  // A copy of the tab stays behind for a moment and shrinks away, so the others slide
+  // over instead of jumping.
+  const el = [...$("tabs").children].find((t) => t.dataset.id === id);
+  const ghost = el && !matchMedia("(prefers-reduced-motion: reduce)").matches ? el.cloneNode(true) : null;
+  const width = el?.offsetWidth;
   state.tabs.splice(i, 1);
+  tabBorn.delete(id);
   if (!state.tabs.length) state.tabs.push(makeTab({ connection: tab.connection, database: tab.database }));
   if (state.active === id) activateTab(state.tabs[Math.min(i, state.tabs.length - 1)].id);
   else renderTabs();
   persistTabs();
+  if (ghost) {
+    const host = $("tabs");
+    ghost.removeAttribute("data-id");
+    ghost.classList.remove("active", "tab-in");
+    ghost.style.animation = "none";
+    ghost.style.maxWidth = ghost.style.minWidth = width + "px";
+    host.insertBefore(ghost, host.children[i] || null);
+    void ghost.offsetWidth; // start at full width
+    ghost.classList.add("closing");
+    ghost.style.maxWidth = ghost.style.minWidth = "0px";
+    const done = () => ghost.remove();
+    ghost.addEventListener("transitionend", (e) => e.propertyName === "max-width" && done());
+    setTimeout(done, 320);
+  }
 }
 
+/** When each tab first appeared (id -> time), so a new one eases in even across redraws. */
+const tabBorn = new Map();
+const TAB_IN_MS = 220;
+
 function renderTabs() {
+  // The tabs restored at startup are simply there; ones added later ease in.
+  const first = !tabBorn.size;
+  const now = performance.now();
   $("tabs").innerHTML = state.tabs
     .map((t) => {
       const c = connById(t.connection);
-      return `<div class="tab${t.id === state.active ? " active" : ""}${t.running ? " running" : ""}" data-id="${t.id}" title="${esc(t.path || t.title)}${c ? "\n" + esc(c.name) + (t.database ? " · " + esc(t.database) : "") : ""}">
+      if (!tabBorn.has(t.id)) tabBorn.set(t.id, first ? -Infinity : now);
+      // Still arriving: the animation picks up where the last redraw left it.
+      const age = now - tabBorn.get(t.id);
+      const arriving = age < TAB_IN_MS ? ` tab-in" style="animation-delay:-${Math.round(age)}ms` : "";
+      return `<div class="tab${t.id === state.active ? " active" : ""}${t.running ? " running" : ""}${arriving}" data-id="${t.id}" title="${esc(t.path || t.title)}${c ? "\n" + esc(c.name) + (t.database ? " · " + esc(t.database) : "") : ""}">
         ${t.running ? `<span class="spinner"></span>` : `<span class="acct-dot" style="background:${c ? connColor(c.id) : "var(--text-3)"}"></span>`}
         <span class="t">${esc(t.title)}</span>${t.path && isDirty(t) ? `<span class="dirty" title="Unsaved changes"></span>` : ""}
         <button class="x" title="Close (${MOD}W)">${icon("xmark")}</button></div>`;
@@ -1192,8 +1299,10 @@ function drawTools(tab, item) {
   morphModifyButton(ed, pending);
   $("btn-modify").onclick = () => (ed.on ? applyChanges(tab, item) : toggleModify(tab, item));
   if (ed.on) {
-    $("btn-add-row").onclick = () => addRow(tab, item);
+    // (A cell still being typed in is taken first: see the mousedown note in bindResults.)
+    $("btn-add-row").onclick = () => { grid?.commitEdit(); addRow(tab, item); };
     $("btn-del-row").onclick = () => {
+      grid?.commitEdit();
       const rows = grid?.selectedRows() || [];
       if (rows.length) deleteRows(tab, item, rows);
       else toast("Select the rows to delete first (click their numbers at the left).");
@@ -1270,10 +1379,14 @@ async function toggleModify(tab, item) {
 }
 
 /** Discard: whatever hasn't been applied is dropped, and Modify mode ends. */
-function leaveModify(tab, item) {
+async function leaveModify(tab, item) {
   const ed = editState(tab);
   if (ed.busy) return;
+  if (onScreen(tab)) grid.commitEdit(); // text still being typed counts as a change
   const n = pendingCount(tab);
+  // Something to lose: ask first. (Nothing changed: just leave.)
+  if (!(await okToDiscard(tab, "The rows go back to what the table has, and Modify is turned off."))) return;
+  if (ed.busy || !ed.on) return;
   discardChanges(tab, item, false);
   ed.on = false;
   if (n) toast(`Discarded ${n === 1 ? "1 change" : `${num(n)} changes`}`);
@@ -1652,6 +1765,12 @@ function viewValue(value, column) {
 }
 
 function bindResults() {
+  // Pressing a button in the result bar must not take focus out of a cell that is being
+  // typed in: losing focus commits the cell, which redraws this bar, and the button under
+  // the pointer would be gone before the click lands. The buttons commit the cell themselves.
+  $("result-tools").addEventListener("mousedown", (e) => {
+    if (e.target.closest("button")) e.preventDefault();
+  });
   $("result-tabs").addEventListener("click", (e) => {
     const b = e.target.closest(".rtab");
     const tab = activeTab();

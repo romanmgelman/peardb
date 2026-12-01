@@ -319,9 +319,10 @@ export class Grid {
       // Second click of a double-click. (The first one redrew the rows, so the browser's
       // own "dblclick" event never lands on a cell.)
       const r = +cell.dataset.r, c = +cell.dataset.c;
+      // In Modify mode it edits the cell. Otherwise it only selects it: the whole value
+      // is a deliberate step away (Enter, or View Value in the menu).
       this.select(r, c);
       if (this.plan && this.canEdit(this.row(r), c)) this.startEdit(r, c);
-      else this.viewCell(r, c);
       return;
     }
     const whole = !!numCell;
