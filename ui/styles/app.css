@@ -99,6 +99,12 @@ kbd { font: inherit; font-size: 12px; padding: 1px 6px; border-radius: 5px; back
   min-width: 96px; max-width: 220px; font-size: 13px; color: var(--text-2); cursor: default;
 }
 .tab:hover { background: var(--row-hover); }
+/* Rearranging: the tab in hand follows the pointer, the ones it passes slide over. */
+.tab { transition: transform 0.2s cubic-bezier(0.32, 0.72, 0, 1); }
+.tab.dragging { position: relative; z-index: 2; transition: none; }
+.tab.active.dragging { box-shadow: 0 0 0 0.5px var(--sep-strong), 0 4px 14px rgba(0, 0, 0, 0.22); }
+.tabs.reordering .tab:not(.active):hover { background: transparent; }
+.tabs.reordering .tab:not(.dragging) { pointer-events: none; }
 /* A new tab grows in; a closed one (a copy left behind for a moment) shrinks away. */
 @keyframes tab-in { from { max-width: 0; min-width: 0; padding-left: 0; padding-right: 0; opacity: 0; } }
 .tab.tab-in { animation: tab-in 0.22s cubic-bezier(0.32, 0.72, 0, 1) backwards; overflow: hidden; }

@@ -1,6 +1,6 @@
 [package]
 name = "peardb"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2021"
 description = "Pear DB, a fast SQL client"
 authors = ["Roman Gelman"]

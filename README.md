@@ -20,7 +20,7 @@ Pear DB is a small desktop SQL client in the spirit of SqlDbx: one window, quick
 ## Highlights
 
 - **Five engines, one window.** SQL Server (and Azure SQL), PostgreSQL, MySQL / MariaDB and SQLite work out of the box with built-in drivers: no client libraries to install. Anything else with an ODBC driver (Sybase, Oracle, DB2, Access…) connects through ODBC.
-- **Query tabs.** Each tab has its own database session, so temp tables and transactions don't leak between tabs. Tabs and their text are restored when you reopen the app.
+- **Query tabs.** Each tab has its own database session, so temp tables and transactions don't leak between tabs. Drag a tab to rearrange them; double-click it to rename it. Tabs and their text are restored when you reopen the app.
 - **Run what you mean.** Run the whole script, just the selection, or the statement under the cursor. Scripts are split the way each engine expects: `GO` batches for SQL Server, `;` for the others (PostgreSQL dollar quotes and MySQL `DELIMITER` understood).
 - **A grid built for large results.** Only what's on screen is drawn, so millions of rows scroll smoothly. Results are cut off at a row limit you choose in Settings (50,000 by default), or not at all with **No limit**. Sort by clicking a header, filter rows as you type, select cells like a spreadsheet (with the sum and average of the numbers in it in the status bar, whatever its size), copy with or without headers.
 - **Modify.** Turn on **Modify** above a result to change its rows in place: double-click (or F2, or just type) to edit a cell, Ctrl+Delete to set the selected cells to NULL, add rows, delete rows. With several cells selected, type a value and press Enter to put it in all of them. Paste (Ctrl+V) works like a spreadsheet: one copied value fills every selected cell, and a copied block goes in from the top-left selected cell. Nothing is written yet: changed cells and new rows are tinted red, rows to delete are struck through, and **Undo** (Ctrl+Z) takes them back one at a time. In Modify mode the button becomes **Apply**, with Add Row, Delete Row and **Discard** beside it; Discard drops whatever hasn’t been applied and leaves Modify. Apply writes everything in one transaction: every change must touch exactly one row, and if the server refuses any of them nothing is written and the row at fault is selected. It works on a SELECT from a single table that includes the table's primary key. Changes go through a connection of their own, so a transaction you have open in the query tab is never committed by them.
@@ -107,6 +107,7 @@ Each query tab has a connection and a database, chosen in the two menus before *
 | Ctrl+T or Ctrl+N | New query tab |
 | Ctrl+W | Close tab |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab |
+| Ctrl+Shift+PageUp / PageDown | Move the tab left / right (or drag it) |
 | Ctrl+1 … Ctrl+9 | Go to tab |
 | Ctrl+S / Ctrl+Shift+S | Save script / Save As |
 | Ctrl+O | Open script |

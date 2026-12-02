@@ -873,6 +873,148 @@ function renderTabs() {
     .join("");
   drawingTabs = false;
   if (renaming) bindRename($("tabs").querySelector(".tab-edit"));
+  placeDragged(); // a tab being dragged stays in hand through a redraw
+}
+
+/* ---- Rearranging tabs ---- */
+const tabEl = (id) => [...$("tabs").children].find((t) => t.dataset.id === id);
+const calmMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/** Start an element `dx` pixels off its place and let it ease back (see `.tab` transition). */
+function slideFrom(el, dx) {
+  if (!dx || calmMotion()) return;
+  el.style.transition = "none";
+  el.style.transform = `translateX(${dx}px)`;
+  void el.offsetWidth;
+  el.style.transition = "";
+  el.style.transform = "";
+}
+
+/** Move a tab to position `to`; the tabs it passes slide over. True if it moved. */
+function moveTab(tab, to) {
+  const from = state.tabs.indexOf(tab);
+  to = Math.max(0, Math.min(state.tabs.length - 1, to));
+  if (from < 0 || from === to) return false;
+  const before = new Map([...$("tabs").children].filter((el) => el.dataset.id).map((el) => [el.dataset.id, el.getBoundingClientRect().left]));
+  state.tabs.splice(to, 0, state.tabs.splice(from, 1)[0]);
+  renderTabs();
+  for (const el of $("tabs").children) {
+    const id = el.dataset.id;
+    if (!before.has(id) || (tabDrag?.moving && id === tabDrag.id)) continue;
+    slideFrom(el, before.get(id) - el.getBoundingClientRect().left);
+  }
+  persistTabs();
+  return true;
+}
+
+/** Move the active tab one place left (-1) or right (1). */
+function nudgeTab(tab, by) {
+  if (moveTab(tab, state.tabs.indexOf(tab) + by)) tabEl(tab.id)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+/**
+ * The tab being dragged: { id, startX, x, grab, from, moving, scroll }. It is known by its id,
+ * not its element: the strip is redrawn under it (pressing a tab selects it; a query ends).
+ */
+let tabDrag = null;
+
+/** Keep the dragged tab under the pointer, whatever place it holds in the strip. */
+function placeDragged() {
+  const d = tabDrag;
+  if (!d?.moving) return;
+  const el = tabEl(d.id);
+  if (!el) return;
+  const host = $("tabs").getBoundingClientRect();
+  el.classList.add("dragging");
+  el.style.transform = "";
+  const r = el.getBoundingClientRect();
+  const left = Math.max(host.left, Math.min(host.right - r.width, d.x - d.grab));
+  el.style.transform = `translateX(${left - r.left}px)`;
+}
+
+/** Give the dragged tab the place it has been carried to. */
+function reorderDragged() {
+  const d = tabDrag;
+  const tab = d && state.tabs.find((t) => t.id === d.id);
+  if (!tab) return endTabDrag();
+  placeDragged();
+  for (let n = state.tabs.length; n > 0; n--) {
+    const el = tabEl(d.id);
+    if (!el) return;
+    // (Where the pointer has carried it, not where the ends of the strip stop it.)
+    const mid = d.x - d.grab + el.offsetWidth / 2;
+    const i = state.tabs.indexOf(tab);
+    const middle = (t) => { const b = tabEl(t.id)?.getBoundingClientRect(); return b ? b.left + b.width / 2 : NaN; };
+    if (i > 0 && mid < middle(state.tabs[i - 1])) moveTab(tab, i - 1);
+    else if (i < state.tabs.length - 1 && mid > middle(state.tabs[i + 1])) moveTab(tab, i + 1);
+    else break;
+  }
+}
+
+function tabDragMove(e) {
+  const d = tabDrag;
+  if (!d) return;
+  d.x = e.clientX;
+  if (!d.moving) {
+    if (Math.abs(d.x - d.startX) < 5) return;
+    if (renaming) return endTabDrag();
+    d.moving = true;
+    closeMenu();
+    $("tabs").classList.add("reordering");
+    // Held near an end of a strip that scrolls, it scrolls.
+    const tick = () => {
+      if (tabDrag !== d) return;
+      if (d.scroll) {
+        const host = $("tabs"), was = host.scrollLeft;
+        host.scrollLeft += d.scroll * 8;
+        if (host.scrollLeft !== was) reorderDragged();
+      }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+  const host = $("tabs").getBoundingClientRect();
+  d.scroll = d.x < host.left + 28 ? -1 : d.x > host.right - 28 ? 1 : 0;
+  reorderDragged();
+}
+
+/** Let go of the tab (it settles into its place). `cancel`: back where it started. */
+function endTabDrag(cancel = false) {
+  const d = tabDrag;
+  if (!d) return;
+  tabDrag = null;
+  window.removeEventListener("mousemove", tabDragMove);
+  window.removeEventListener("mouseup", tabDragUp);
+  window.removeEventListener("blur", tabDragUp);
+  window.removeEventListener("keydown", tabDragKey, true);
+  if (!d.moving) return;
+  $("tabs").classList.remove("reordering");
+  const tab = state.tabs.find((t) => t.id === d.id);
+  const held = tabEl(d.id)?.getBoundingClientRect().left;
+  if (cancel && tab) state.tabs.splice(Math.min(d.from, state.tabs.length - 1), 0, state.tabs.splice(state.tabs.indexOf(tab), 1)[0]);
+  renderTabs();
+  const el = tabEl(d.id);
+  if (el && held != null) {
+    el.scrollIntoView({ block: "nearest", inline: "nearest" });
+    slideFrom(el, held - el.getBoundingClientRect().left);
+  }
+  persistTabs();
+}
+const tabDragUp = () => endTabDrag();
+function tabDragKey(e) {
+  if (e.key !== "Escape" || !tabDrag?.moving) return;
+  e.preventDefault();
+  e.stopPropagation();
+  endTabDrag(true);
+}
+
+function startTabDrag(id, e, grab) {
+  endTabDrag();
+  tabDrag = { id, startX: e.clientX, x: e.clientX, grab, from: state.tabs.findIndex((t) => t.id === id), moving: false, scroll: 0 };
+  window.addEventListener("mousemove", tabDragMove);
+  window.addEventListener("mouseup", tabDragUp);
+  window.addEventListener("blur", tabDragUp);
+  window.addEventListener("keydown", tabDragKey, true);
 }
 
 /** The name field in a tab: Enter or clicking away keeps the name, Escape leaves it as it was. */
@@ -941,7 +1083,12 @@ function bindTabs() {
     const el = e.target.closest(".tab");
     if (!el) return;
     if (e.button === 1) { e.preventDefault(); return closeTab(el.dataset.id); }
-    if (e.button === 0 && !e.target.closest(".x") && el.dataset.id !== state.active) activateTab(el.dataset.id);
+    if (e.button !== 0 || e.target.closest(".x")) return;
+    const id = el.dataset.id;
+    const grab = e.clientX - el.getBoundingClientRect().left;
+    if (id !== state.active) activateTab(id);
+    // Held and moved sideways, the tab is carried to a new place.
+    if (state.tabs.length > 1 && !renaming) startTabDrag(id, e, grab);
   });
   host.addEventListener("click", (e) => {
     const el = e.target.closest(".tab");
@@ -961,6 +1108,9 @@ function bindTabs() {
       [
         { label: "Rename", icon: "pencil", action: () => renameTab(tab) },
         { label: "Duplicate", icon: "copy", action: () => newTab({ connection: tab.connection, database: tab.database, sql: tab.doc.getValue(), title: tab.title + " copy" }) },
+        { sep: true },
+        { label: "Move Left", kbd: `${MOD}Shift+PgUp`, disabled: state.tabs[0] === tab, action: () => nudgeTab(tab, -1) },
+        { label: "Move Right", kbd: `${MOD}Shift+PgDn`, disabled: state.tabs[state.tabs.length - 1] === tab, action: () => nudgeTab(tab, 1) },
         { sep: true },
         { label: "Close", kbd: `${MOD}W`, action: () => closeTab(tab.id) },
         { label: "Close Others", disabled: state.tabs.length < 2, action: async () => { for (const t of [...state.tabs]) if (t !== tab) await closeTab(t.id); } },
@@ -2302,6 +2452,7 @@ function bindKeys() {
       if (mod && key === "o") { stopEvent(); return openScript(); }
       if (mod && key === ",") { stopEvent(); return openSettings(); }
       if (mod && key === "p") { stopEvent(); $("search").focus(); return $("search").select(); }
+      if (mod && e.shiftKey && (key === "PageUp" || key === "PageDown")) { stopEvent(); return nudgeTab(activeTab(), key === "PageUp" ? -1 : 1); }
       if (e.ctrlKey && key === "Tab") {
         stopEvent();
         const i = state.tabs.findIndex((t) => t.id === state.active);
