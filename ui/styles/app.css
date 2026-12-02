@@ -81,6 +81,9 @@ kbd { font: inherit; font-size: 12px; padding: 1px 6px; border-radius: 5px; back
 .col-row.dim { color: var(--text-3); padding-left: 51px; }
 .col-row .spinner { width: 12px; height: 12px; }
 .col-row[data-col]:hover { background: var(--row-hover); }
+.col-row[data-col].selected { background: var(--row-selected-inactive); }
+.list-scroll:focus .col-row[data-col].selected { background: var(--row-selected); color: var(--text-on-accent); }
+.list-scroll:focus .col-row.selected .ct, .list-scroll:focus .col-row.selected .pk { color: rgba(255, 255, 255, 0.85); }
 .list-more { padding: 12px 14px; text-align: center; color: var(--text-3); font-size: 12px; }
 .list-empty { padding: 50px 26px; font-size: 13.5px; line-height: 1.45; }
 .list-empty .big { font-size: 17px; }
@@ -109,6 +112,10 @@ kbd { font: inherit; font-size: 12px; padding: 1px 6px; border-radius: 5px; back
 .tab.active { background: var(--editor-bg); color: var(--text); font-weight: 500; box-shadow: 0 0 0 0.5px var(--sep-strong), 0 1px 3px rgba(0, 0, 0, 0.08); }
 .tab .acct-dot { margin: 0; }
 .tab .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab .tab-edit {
+  flex: 1; min-width: 0; max-width: 100%; height: 22px; margin: 0 -5px; padding: 0 5px; border: 0; outline: 0; border-radius: 5px;
+  font: inherit; color: var(--text); background: var(--bg-elevated); box-shadow: inset 0 0 0 1.5px var(--accent); user-select: text;
+}
 .tab .dirty { width: 6px; height: 6px; border-radius: 50%; background: var(--text-2); flex: none; }
 .tab .spinner { width: 10px; height: 10px; border-width: 1.5px; flex: none; margin: 0 -1px; }
 .tab .x { width: 18px; height: 18px; flex: none; padding: 3px; border: 0; border-radius: 5px; background: transparent; color: var(--text-3); cursor: pointer; opacity: 0; }
@@ -201,7 +208,9 @@ kbd { font: inherit; font-size: 12px; padding: 1px 6px; border-radius: 5px; back
 .statusbar .st-item:empty { display: none; }
 
 /* ---------- Results grid ---------- */
-.grid { position: absolute; inset: 0; overflow: auto; outline: none; background: var(--grid-bg); font-size: 13px; font-family: var(--font); }
+/* (No background of its own: .result-body's shows through. A scrolling element's background
+   doesn't fade with the theme in WebView2: it keeps the old colour, then jumps.) */
+.grid { position: absolute; inset: 0; overflow: auto; outline: none; font-size: 13px; font-family: var(--font); }
 .g-canvas { position: relative; min-width: 100%; }
 .g-head { position: sticky; top: 0; z-index: 3; display: flex; height: 30px; background: var(--grid-head); box-shadow: 0 1px 0 var(--sep); }
 .g-hc { flex: none; height: 30px; display: flex; align-items: center; gap: 3px; padding: 0 10px; font-size: 12px; font-weight: 600; color: var(--text-2); border-right: 1px solid var(--grid-line); position: relative; overflow: hidden; cursor: pointer; }
@@ -284,12 +293,6 @@ li.CodeMirror-hint-active .h-detail { color: rgba(255, 255, 255, 0.75); }
 /* ---------- Dialogs ---------- */
 .modal .actions .spacer { flex: 1; }
 .modal h3 .sub { font-weight: 400; color: var(--text-3); font-size: 12px; margin-left: 10px; }
-.modal.viewer { width: min(760px, calc(100vw - 60px)); }
-.modal.viewer pre.value {
-  margin: 10px 0 0; padding: 12px; max-height: min(60vh, 560px); overflow: auto; border-radius: 10px; background: var(--field-bg);
-  font-family: var(--mono); font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; user-select: text; cursor: text; outline: none;
-}
-.modal.viewer pre.value.null { color: var(--text-3); font-style: italic; }
 .modal.history { width: min(720px, calc(100vw - 60px)); display: flex; flex-direction: column; max-height: calc(100vh - 60px); }
 .modal.history .search { margin: 8px 0 10px; }
 .modal.history .search .icon { position: absolute; left: 8px; top: 7px; width: 16px; height: 16px; color: var(--text-3); }

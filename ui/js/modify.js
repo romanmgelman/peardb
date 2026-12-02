@@ -271,3 +271,74 @@ export function parseInput(text, col) {
   if (text === "" && !col.text) return null;
   return text;
 }
+
+/* ---- Paste ---- */
+
+/**
+ * Clipboard text as rows of cells: tabs between cells, line breaks between rows, and the
+ * quoting spreadsheets use for a cell holding a tab, a line break or a quote ("a ""b""").
+ * The line break that ends the last row is not a row.
+ */
+export function parseClipboard(text) {
+  const rows = [];
+  let row = [], cell = "", i = 0;
+  const n = text.length;
+  const endRow = () => { row.push(cell); rows.push(row); row = []; cell = ""; };
+  while (i < n) {
+    const ch = text[i];
+    if (ch === '"' && cell === "") {
+      // A quoted cell, if the quote closes right before a separator. Otherwise it's just text.
+      let j = i + 1, s = "", closed = false;
+      while (j < n) {
+        if (text[j] === '"') {
+          if (text[j + 1] === '"') { s += '"'; j += 2; continue; }
+          closed = true;
+          j++;
+          break;
+        }
+        s += text[j++];
+      }
+      if (closed && (j >= n || text[j] === "\t" || text[j] === "\n" || text[j] === "\r")) {
+        cell = s;
+        i = j;
+        if (i >= n) { endRow(); return rows; }
+        continue;
+      }
+    }
+    if (ch === "\t") { row.push(cell); cell = ""; i++; }
+    else if (ch === "\n" || ch === "\r") {
+      endRow();
+      i += ch === "\r" && text[i + 1] === "\n" ? 2 : 1;
+    } else { cell += ch; i++; }
+  }
+  if (cell !== "" || row.length) endRow();
+  return rows;
+}
+
+/**
+ * Where a pasted block lands, the way spreadsheets do it: one value fills the whole
+ * selection; a block goes in from the selection's top-left cell, repeated when the
+ * selection is a whole number of blocks. What falls past the last row or column is left out.
+ * @param block rows of strings (from parseClipboard)
+ * @param range the selection { r1, r2, c1, c2 }
+ * @returns { cells: [{ r, c, text }], clippedRows, clippedCols }
+ */
+export function pasteTargets(block, range, rowCount, colCount) {
+  const bh = block.length, bw = Math.max(0, ...block.map((r) => r.length));
+  if (!bh || !bw) return { cells: [], clippedRows: 0, clippedCols: 0 };
+  const sh = range.r2 - range.r1 + 1, sw = range.c2 - range.c1 + 1;
+  const h = sh % bh === 0 ? sh : bh, w = sw % bw === 0 ? sw : bw;
+  const rows = Math.min(h, rowCount - range.r1), cols = Math.min(w, colCount - range.c1);
+  const cells = [];
+  for (let i = 0; i < rows; i++) {
+    const src = block[i % bh];
+    for (let j = 0; j < cols; j++) cells.push({ r: range.r1 + i, c: range.c1 + j, text: src[j % bw] ?? "" });
+  }
+  return { cells, clippedRows: Math.max(0, h - rows), clippedCols: Math.max(0, w - cols) };
+}
+
+/** What a pasted cell means for its column: as typed, except that NULL (what copying writes for one) is NULL where the column allows it. */
+export function parsePasted(text, col) {
+  if (text === "NULL" && col.nullable !== false) return null;
+  return parseInput(text, col);
+}

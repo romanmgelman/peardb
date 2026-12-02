@@ -106,3 +106,47 @@ test("one UPDATE for all of a row's changed columns", async () => {
   assert.equal(updateRowSql(plan(), { id: 7 }, { Name: "O'Neil", score: null }), "UPDATE [dbo].[people] SET [Name] = N'O''Neil', [score] = NULL WHERE [id] = 7");
   assert.equal(updateRowSql(plan("postgres"), { id: 7 }, { id: 8 }), 'UPDATE "dbo"."people" SET "id" = 8 WHERE "id" = 7');
 });
+
+test("reads clipboard text as rows of cells", async () => {
+  const { parseClipboard } = await import("../ui/js/modify.js");
+  assert.deepEqual(parseClipboard("a"), [["a"]]);
+  assert.deepEqual(parseClipboard("a\tb\nc\td"), [["a", "b"], ["c", "d"]]);
+  assert.deepEqual(parseClipboard("a\tb\r\nc\td\r\n"), [["a", "b"], ["c", "d"]]); // from Excel
+  assert.deepEqual(parseClipboard("a\t\n\tb\n"), [["a", ""], ["", "b"]]);
+  assert.deepEqual(parseClipboard("a\n\nb"), [["a"], [""], ["b"]]);
+  assert.deepEqual(parseClipboard('"two\nlines"\tx\n"say ""hi"""\ty'), [["two\nlines", "x"], ['say "hi"', "y"]]);
+  assert.deepEqual(parseClipboard('"quoted"'), [["quoted"]]);
+  assert.deepEqual(parseClipboard('"not closed\tb'), [['"not closed', "b"]]);
+  assert.deepEqual(parseClipboard('6" nail\tb'), [['6" nail', "b"]]);
+  assert.deepEqual(parseClipboard('"a" b\tc'), [['"a" b', "c"]]);
+  assert.deepEqual(parseClipboard(""), []);
+});
+
+test("places a pasted block like a spreadsheet", async () => {
+  const { pasteTargets } = await import("../ui/js/modify.js");
+  const at = (t) => t.cells.map((x) => `${x.r},${x.c}=${x.text}`).join(" ");
+  // One value fills the selection.
+  assert.equal(at(pasteTargets([["x"]], { r1: 1, r2: 3, c1: 2, c2: 2 }, 10, 5)), "1,2=x 2,2=x 3,2=x");
+  // A block goes in from the top-left cell.
+  assert.equal(at(pasteTargets([["a", "b"], ["c", "d"]], { r1: 0, r2: 0, c1: 1, c2: 1 }, 10, 5)), "0,1=a 0,2=b 1,1=c 1,2=d");
+  // Repeated when the selection is a whole number of blocks.
+  assert.equal(at(pasteTargets([["a"], ["b"]], { r1: 0, r2: 3, c1: 0, c2: 0 }, 10, 5)), "0,0=a 1,0=b 2,0=a 3,0=b");
+  assert.equal(at(pasteTargets([["a", "b"]], { r1: 0, r2: 1, c1: 0, c2: 1 }, 10, 5)), "0,0=a 0,1=b 1,0=a 1,1=b");
+  // Not a whole number: once.
+  assert.equal(at(pasteTargets([["a"], ["b"]], { r1: 0, r2: 2, c1: 0, c2: 0 }, 10, 5)), "0,0=a 1,0=b");
+  // Past the end: left out, and counted.
+  const t = pasteTargets([["a", "b"], ["c", "d"], ["e", "f"]], { r1: 8, r2: 8, c1: 4, c2: 4 }, 10, 5);
+  assert.equal(at(t), "8,4=a 9,4=c");
+  assert.deepEqual([t.clippedRows, t.clippedCols], [1, 1]);
+  // Ragged rows: missing cells are empty.
+  assert.equal(at(pasteTargets([["a", "b"], ["c"]], { r1: 0, r2: 0, c1: 0, c2: 0 }, 10, 5)), "0,0=a 0,1=b 1,0=c 1,1=");
+});
+
+test("reads pasted cells", async () => {
+  const { parsePasted } = await import("../ui/js/modify.js");
+  const p = plan();
+  assert.equal(parsePasted("NULL", { ...p.cols[1], nullable: true }), null);
+  assert.equal(parsePasted("NULL", { ...p.cols[1], nullable: false }), "NULL");
+  assert.equal(parsePasted("", p.cols[2]), null);
+  assert.equal(parsePasted("7", p.cols[2]), "7");
+});

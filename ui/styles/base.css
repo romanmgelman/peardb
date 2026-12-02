@@ -125,6 +125,10 @@ input, textarea { font: inherit; color: inherit; }
 .menu .mi { display: flex; align-items: center; gap: 9px; height: 26px; padding: 0 10px; border-radius: 6px; cursor: default; white-space: nowrap; }
 .menu .mi .icon { width: 16px; height: 16px; color: var(--text-2); }
 .menu .mi .check { width: 14px; height: 14px; color: var(--text); margin-left: -2px; }
+.menu .mi .radio { flex: none; width: 14px; height: 14px; margin-left: -1px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--text-3); }
+.menu .mi.on .radio { background: radial-gradient(circle, #fff 0 2.5px, var(--accent) 3px); box-shadow: none; }
+.menu .mi:hover:not(.disabled) .radio { box-shadow: inset 0 0 0 1.5px #fff; }
+.menu .mi.on:hover:not(.disabled) .radio { background: radial-gradient(circle, var(--accent) 0 2.5px, #fff 3px); box-shadow: none; }
 .menu .mi .kbd { margin-left: auto; padding-left: 20px; color: var(--text-3); font-size: 12px; }
 .menu .mi:hover:not(.disabled) { background: var(--menu-hover); color: #fff; }
 .menu .mi:hover:not(.disabled) .icon, .menu .mi:hover:not(.disabled) .kbd, .menu .mi:hover:not(.disabled) .check { color: #fff; }

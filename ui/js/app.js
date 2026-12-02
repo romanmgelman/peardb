@@ -6,7 +6,7 @@ import { Grid } from "./grid.js";
 import { createEditor, makeDoc, setDocKind, runText, currentStatement, markError, clearError, gotoLine, insertText } from "./editor.js";
 import { buildSchema } from "./complete.js";
 import { connectionFlow, connectionDialog } from "./connect.js";
-import { parseSingleTable, resolveTable, editPlan, isDefaultSchema, keyOf, resultColumns, selectRowSql, updateRowSql, deleteSql, insertSql, parseInput } from "./modify.js";
+import { parseSingleTable, resolveTable, editPlan, isDefaultSchema, keyOf, resultColumns, selectRowSql, updateRowSql, deleteSql, insertSql, parseInput, parseClipboard, pasteTargets, parsePasted } from "./modify.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -19,7 +19,10 @@ const state = {
   tree: {}, // connection id -> { open, loading, error, dbs }
   browse: { conn: null, db: null }, // what the object list shows: the active tab's connection and database
   objects: {}, // "conn\0db" -> { loading, error, list, cols: { key -> [..] | "loading" | { error } }, open: Set }
-  objSel: null, // selected object's key in the list
+  objSel: null, // the object in the list that the keys act on (its key), when the current row is an object
+  objPicks: new Set(), // selected rows in the list: object keys and column keys (see colKey)
+  objCur: null, // the row the selection last moved to
+  objAnchor: null, // where a Shift selection starts
   tabs: [],
   active: null,
   hints: {}, // "conn\0db" -> completion tables (or "loading")
@@ -188,7 +191,8 @@ function syncBrowse() {
   const db = conn ? browseDb(tab) : null;
   if (state.browse.conn !== conn || state.browse.db !== db) {
     state.browse = { conn, db };
-    state.objSel = null;
+    state.objSel = state.objCur = state.objAnchor = null;
+    state.objPicks = new Set();
     $("search").value = "";
     $("search-clear").hidden = true;
   }
@@ -265,6 +269,9 @@ const GROUPS = [
   ["function", "Functions"],
 ];
 const objKey = (o) => `${o.kind}\u0001${o.schema}\u0001${o.name}`;
+/** A column's row in the list: its table's key, then its name. */
+const colKey = (k, name) => `${k}\u0002${name}`;
+const isColKey = (k) => !!k && k.includes("\u0002");
 
 async function loadObjects(conn, db, force = false) {
   const key = okey(conn, db);
@@ -387,24 +394,24 @@ function groupRowsHtml(kind, items, entry) {
   for (const o of shown) {
     const k = objKey(o);
     const open = entry.open.has(k);
-    html += `<div class="obj-row${state.objSel === k ? " selected" : ""}${open ? " open" : ""}" data-k="${esc(k)}" title="${esc(o.schema ? o.schema + "." + o.name : o.name)}"><span class="chev${expandable ? "" : " none"}">${icon("chevronRight")}</span>${icon(KIND_ICON[kind])}<span class="nm">${showSchema(o.schema) ? `<span class="sch">${esc(o.schema)}.</span>` : ""}${esc(o.name)}</span></div>`;
-    if (open) html += columnsHtml(entry.cols[k]);
+    html += `<div class="obj-row${state.objPicks.has(k) ? " selected" : ""}${open ? " open" : ""}" data-k="${esc(k)}" title="${esc(o.schema ? o.schema + "." + o.name : o.name)}"><span class="chev${expandable ? "" : " none"}">${icon("chevronRight")}</span>${icon(KIND_ICON[kind])}<span class="nm">${showSchema(o.schema) ? `<span class="sch">${esc(o.schema)}.</span>` : ""}${esc(o.name)}</span></div>`;
+    if (open) html += columnsHtml(entry.cols[k], k);
   }
   if (items.length > shown.length) html += `<div class="list-more">Showing the first ${num(shown.length)}. Search to narrow the list.</div>`;
   return html;
 }
 
 /** A table's columns, in a fold under its row. */
-function columnsHtml(cols, collapsed = false) {
-  return fold("obj-cols-wrap", columnsInner(cols), collapsed);
+function columnsHtml(cols, k, collapsed = false) {
+  return fold("obj-cols-wrap", columnsInner(cols, k), collapsed);
 }
 
-function columnsInner(cols) {
+function columnsInner(cols, k) {
   if (!cols || cols === "loading") return `<div class="obj-cols"><div class="col-row dim"><span class="spinner"></span></div></div>`;
   if (cols.error) return `<div class="obj-cols"><div class="col-row dim">${esc(cols.error)}</div></div>`;
   if (!cols.length) return `<div class="obj-cols"><div class="col-row dim">No columns</div></div>`;
   return `<div class="obj-cols">${cols
-    .map((c) => `<div class="col-row" data-col="${esc(c.name)}" title="${esc(c.name)} ${esc(c.ty)}${c.nullable ? "" : " NOT NULL"}${c.default ? " DEFAULT " + esc(c.default) : ""}"><span class="pk">${c.pk ? icon("key") : ""}</span><span class="cn${c.nullable ? "" : " req"}">${esc(c.name)}</span><span class="ct">${esc(c.ty)}</span></div>`)
+    .map((c) => `<div class="col-row${state.objPicks.has(colKey(k, c.name)) ? " selected" : ""}" data-k="${esc(colKey(k, c.name))}" data-col="${esc(c.name)}" title="${esc(c.name)} ${esc(c.ty)}${c.nullable ? "" : " NOT NULL"}${c.default ? " DEFAULT " + esc(c.default) : ""}"><span class="pk">${c.pk ? icon("key") : ""}</span><span class="cn${c.nullable ? "" : " req"}">${esc(c.name)}</span><span class="ct">${esc(c.ty)}</span></div>`)
     .join("")}</div>`;
 }
 
@@ -439,7 +446,7 @@ async function toggleColumns(k, open) {
   row.classList.add("open");
   const loaded = Array.isArray(entry.cols[k]);
   if (!foldOf(row)) {
-    row.insertAdjacentHTML("afterend", columnsHtml(loaded ? entry.cols[k] : "loading", true));
+    row.insertAdjacentHTML("afterend", columnsHtml(loaded ? entry.cols[k] : "loading", k, true));
     const f = row.nextElementSibling;
     void f.offsetHeight; // start closed
     f.classList.remove("collapsed");
@@ -458,7 +465,7 @@ async function toggleColumns(k, open) {
   // (If it is still easing open, that movement simply carries on with the new content.)
   const settled = performance.now() - (f._openedAt || 0) > 300;
   const from = f.offsetHeight;
-  f.firstElementChild.innerHTML = columnsInner(entry.cols[k]);
+  f.firstElementChild.innerHTML = columnsInner(entry.cols[k], k);
   const to = f.offsetHeight;
   if (settled && from !== to && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
     f.style.overflow = "hidden";
@@ -502,6 +509,70 @@ function openObject(o) {
   else scriptDefinition(o);
 }
 
+/* ---- Selecting rows in the list (objects and columns), to copy their names ---- */
+
+/** The rows that can be selected, top to bottom (not ones folded away). */
+const listRows = () => [...$("list").querySelectorAll(".obj-row, .col-row[data-col]")].filter((r) => !r.closest(".fold.collapsed"));
+
+function paintPicks() {
+  for (const r of $("list").querySelectorAll(".obj-row, .col-row[data-col]")) r.classList.toggle("selected", state.objPicks.has(r.dataset.k));
+}
+
+function moveCurrent(k) {
+  state.objCur = k;
+  state.objSel = isColKey(k) ? null : k;
+  paintPicks();
+}
+
+function pickOne(k) {
+  state.objPicks = new Set([k]);
+  state.objAnchor = k;
+  moveCurrent(k);
+}
+
+function pickToggle(k) {
+  if (!state.objPicks.delete(k)) state.objPicks.add(k);
+  state.objAnchor = k;
+  moveCurrent(k);
+}
+
+/** Select from where the selection started through this row. */
+function pickRange(k) {
+  const keys = listRows().map((r) => r.dataset.k);
+  const b = keys.indexOf(k);
+  let a = keys.indexOf(state.objAnchor);
+  if (a < 0) { a = b; state.objAnchor = k; }
+  state.objPicks = new Set(keys.slice(Math.min(a, b), Math.max(a, b) + 1));
+  moveCurrent(k);
+}
+
+/** The selected rows' names as shown, top to bottom. */
+function pickedNames() {
+  return listRows()
+    .filter((r) => state.objPicks.has(r.dataset.k))
+    .map((r) => r.dataset.col ?? findObject(r.dataset.k)?.name)
+    .filter((n) => n != null);
+}
+
+async function copyPickedNames() {
+  const names = pickedNames();
+  if (names.length && (await copyText(names.join("\n")))) toast(names.length === 1 ? "Copied" : `Copied ${num(names.length)} names`, { duration: 1400 });
+}
+
+/** "Copy N Names", when more than one row is selected. */
+const copyPickedItem = () => (pickedNames().length > 1 ? [{ label: `Copy ${num(pickedNames().length)} Names`, kbd: `${MOD}C`, action: copyPickedNames }] : []);
+
+function columnMenu(name, anchor) {
+  showMenu(
+    [
+      { label: "Insert Name into Query", icon: "arrowRight", disabled: !activeTab(), action: () => insertText(cm, ident(kindOf(state.browse.conn), name)) },
+      { label: "Copy Name", icon: "copy", kbd: pickedNames().length > 1 ? "" : `${MOD}C`, action: async () => { if (await copyText(name)) toast("Copied", { duration: 1400 }); } },
+      ...copyPickedItem(),
+    ],
+    anchor
+  );
+}
+
 function objectMenu(o, anchor) {
   const { conn, db } = state.browse;
   const kind = kindOf(conn);
@@ -520,6 +591,7 @@ function objectMenu(o, anchor) {
       { sep: true },
       { label: "Insert Name into Query", icon: "arrowRight", disabled: !activeTab(), action: () => insertText(cm, name) },
       { label: "Copy Name", icon: "copy", action: () => copyText(name) },
+      ...copyPickedItem(),
       { sep: true },
       { label: "Refresh List", icon: "refresh", action: () => loadObjects(conn, db, true) },
     ],
@@ -563,12 +635,13 @@ function bindObjects() {
       f.classList.toggle("collapsed", shut);
       return;
     }
-    const row = e.target.closest(".obj-row");
+    const row = e.target.closest(".obj-row, .col-row[data-col]");
     if (!row) return;
-    state.objSel = row.dataset.k;
     if (e.target.closest(".chev")) return toggleColumns(row.dataset.k);
-    host.querySelectorAll(".obj-row.selected").forEach((r) => r.classList.remove("selected"));
-    row.classList.add("selected");
+    // Shift: everything from where the selection started. Ctrl: this one as well, or no longer.
+    if (e.shiftKey) pickRange(row.dataset.k);
+    else if (e.ctrlKey || e.metaKey) pickToggle(row.dataset.k);
+    else pickOne(row.dataset.k);
   });
   host.addEventListener("dblclick", (e) => {
     const col = e.target.closest(".col-row[data-col]");
@@ -580,30 +653,50 @@ function bindObjects() {
   });
   host.addEventListener("contextmenu", (e) => {
     e.preventDefault();
-    const row = e.target.closest(".obj-row");
+    const row = e.target.closest(".obj-row, .col-row[data-col]");
     if (!row) return;
-    state.objSel = row.dataset.k;
-    host.querySelectorAll(".obj-row.selected").forEach((r) => r.classList.remove("selected"));
-    row.classList.add("selected");
+    host.focus({ preventScroll: true });
+    // (A right-click inside the selection keeps it.)
+    if (!state.objPicks.has(row.dataset.k)) pickOne(row.dataset.k);
+    const at = { x: e.clientX, y: e.clientY };
+    if (row.dataset.col) return columnMenu(row.dataset.col, at);
     const o = findObject(row.dataset.k);
-    if (o) objectMenu(o, { x: e.clientX, y: e.clientY });
+    if (o) objectMenu(o, at);
   });
   host.addEventListener("keydown", (e) => {
-    const rows = [...host.querySelectorAll(".obj-row")].filter((r) => !r.closest(".fold.collapsed")); // (not rows folded away)
+    const rows = listRows();
     if (!rows.length) return;
-    let i = rows.findIndex((r) => r.dataset.k === state.objSel);
-    const pick = (n) => {
+    const mod = e.ctrlKey || e.metaKey;
+    const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    if (mod && key === "c") { e.preventDefault(); return copyPickedNames(); }
+    if (mod && key === "a") {
+      e.preventDefault();
+      state.objPicks = new Set(rows.map((r) => r.dataset.k));
+      return paintPicks();
+    }
+    const i = rows.findIndex((r) => r.dataset.k === state.objCur);
+    const cur = i >= 0 ? state.objCur : null;
+    const go = (n) => {
       const r = rows[Math.max(0, Math.min(rows.length - 1, n))];
-      state.objSel = r.dataset.k;
-      rows.forEach((x) => x.classList.toggle("selected", x === r));
+      if (e.shiftKey && cur) pickRange(r.dataset.k);
+      else pickOne(r.dataset.k);
       r.scrollIntoView({ block: "nearest" });
     };
-    if (e.key === "ArrowDown") { e.preventDefault(); pick(i + 1); }
-    else if (e.key === "ArrowUp") { e.preventDefault(); pick(i < 0 ? 0 : i - 1); }
-    else if (e.key === "ArrowRight" && i >= 0) { e.preventDefault(); toggleColumns(state.objSel, true); }
-    else if (e.key === "ArrowLeft" && i >= 0) { e.preventDefault(); toggleColumns(state.objSel, false); }
-    else if (e.key === "Enter" && i >= 0) {
-      const o = findObject(state.objSel);
+    if (e.key === "ArrowDown") { e.preventDefault(); go(i + 1); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); go(i < 0 ? 0 : i - 1); }
+    else if (!cur) return;
+    else if (e.key === "ArrowRight" && !isColKey(cur)) { e.preventDefault(); toggleColumns(cur, true); }
+    else if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      // From a column: back to its table. On a table: shut its columns.
+      if (isColKey(cur)) go(rows.findIndex((r) => r.dataset.k === cur.split("\u0002")[0]));
+      else toggleColumns(cur, false);
+    } else if (e.key === "Enter") {
+      if (isColKey(cur)) {
+        if (activeTab()) insertText(cm, ident(kindOf(state.browse.conn), rows[i].dataset.col));
+        return;
+      }
+      const o = findObject(cur);
       if (o) openObject(o);
     }
   });
@@ -646,14 +739,20 @@ function bindObjects() {
 /* ------------------------------------------------------------------ */
 /* Query tabs                                                          */
 /* ------------------------------------------------------------------ */
-let tabSeq = store.get("tabSeq", 0);
+/** The name for a new query: "Query" and the lowest number no open query is using. */
+function freeTitle() {
+  const taken = new Set(state.tabs.map((t) => t.title));
+  let n = 1;
+  while (taken.has(`Query ${n}`)) n++;
+  return `Query ${n}`;
+}
 const newId = () => "t" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 
 function makeTab(o = {}) {
   const connection = connById(o.connection) ? o.connection : null;
   const tab = {
     id: o.id || newId(),
-    title: o.title || `Query ${++tabSeq}`,
+    title: o.title || freeTitle(),
     connection,
     database: o.database || null,
     path: o.path || null,
@@ -664,7 +763,6 @@ function makeTab(o = {}) {
     filters: {},
   };
   tab.cleanGen = tab.doc.changeGeneration();
-  store.set("tabSeq", tabSeq);
   return tab;
 }
 
@@ -747,10 +845,19 @@ async function closeTab(id, { ask = true } = {}) {
 const tabBorn = new Map();
 const TAB_IN_MS = 220;
 
+/** The tab whose name is being typed, in the tab itself: { id, value, start, end } (see renameTab). */
+let renaming = null;
+let drawingTabs = false;
+
 function renderTabs() {
   // The tabs restored at startup are simply there; ones added later ease in.
   const first = !tabBorn.size;
   const now = performance.now();
+  // A name being typed carries over to the redrawn tab: what's typed so far, and the caret.
+  const typing = $("tabs").querySelector(".tab-edit");
+  if (renaming && typing) Object.assign(renaming, { value: typing.value, start: typing.selectionStart, end: typing.selectionEnd });
+  if (renaming && !state.tabs.some((t) => t.id === renaming.id)) renaming = null;
+  drawingTabs = true;
   $("tabs").innerHTML = state.tabs
     .map((t) => {
       const c = connById(t.connection);
@@ -760,10 +867,42 @@ function renderTabs() {
       const arriving = age < TAB_IN_MS ? ` tab-in" style="animation-delay:-${Math.round(age)}ms` : "";
       return `<div class="tab${t.id === state.active ? " active" : ""}${t.running ? " running" : ""}${arriving}" data-id="${t.id}" title="${esc(t.path || t.title)}${c ? "\n" + esc(c.name) + (t.database ? " · " + esc(t.database) : "") : ""}">
         ${t.running ? `<span class="spinner"></span>` : `<span class="acct-dot" style="background:${c ? connColor(c.id) : "var(--text-3)"}"></span>`}
-        <span class="t">${esc(t.title)}</span>${t.path && isDirty(t) ? `<span class="dirty" title="Unsaved changes"></span>` : ""}
+        ${renaming?.id === t.id ? `<input class="tab-edit" spellcheck="false" value="${esc(renaming.value)}">` : `<span class="t">${esc(t.title)}</span>`}${t.path && isDirty(t) ? `<span class="dirty" title="Unsaved changes"></span>` : ""}
         <button class="x" title="Close (${MOD}W)">${icon("xmark")}</button></div>`;
     })
     .join("");
+  drawingTabs = false;
+  if (renaming) bindRename($("tabs").querySelector(".tab-edit"));
+}
+
+/** The name field in a tab: Enter or clicking away keeps the name, Escape leaves it as it was. */
+function bindRename(input) {
+  const fit = () => (input.style.width = Math.max(4, input.value.length + 1) + "ch");
+  const finish = (keep) => {
+    if (!renaming || drawingTabs || !input.isConnected) return;
+    const tab = state.tabs.find((t) => t.id === renaming.id);
+    const name = input.value.trim();
+    renaming = null;
+    if (keep && tab && name) tab.title = name;
+    renderTabs();
+    setTitle();
+    persistTabs();
+  };
+  fit();
+  input.addEventListener("input", fit);
+  input.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key !== "Enter" && e.key !== "Escape") return;
+    e.preventDefault();
+    finish(e.key === "Enter");
+    cm.focus();
+  });
+  input.addEventListener("blur", () => finish(true));
+  // (The tab's own clicks and menu are not for the field.)
+  for (const type of ["mousedown", "click", "dblclick", "contextmenu"]) input.addEventListener(type, (e) => e.stopPropagation());
+  input.focus({ preventScroll: true });
+  input.setSelectionRange(renaming.start, renaming.end);
+  input.closest(".tab").scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
 let persistTimer = null;
@@ -789,13 +928,11 @@ function setTabConnection(tab, connection, database) {
   persistTabs();
 }
 
-async function renameTab(tab) {
-  const r = await dialog({ title: "Rename Query", fields: [{ id: "title", value: tab.title }], ok: "Rename" });
-  if (!r?.title.trim()) return;
-  tab.title = r.title.trim();
+/** Type a query's new name in its tab. */
+function renameTab(tab) {
+  if (!tab || renaming?.id === tab.id) return;
+  renaming = { id: tab.id, value: tab.title, start: 0, end: tab.title.length };
   renderTabs();
-  setTitle();
-  persistTabs();
 }
 
 function bindTabs() {
@@ -822,7 +959,7 @@ function bindTabs() {
     const tab = state.tabs.find((t) => t.id === el.dataset.id);
     showMenu(
       [
-        { label: "Rename…", icon: "pencil", action: () => renameTab(tab) },
+        { label: "Rename", icon: "pencil", action: () => renameTab(tab) },
         { label: "Duplicate", icon: "copy", action: () => newTab({ connection: tab.connection, database: tab.database, sql: tab.doc.getValue(), title: tab.title + " copy" }) },
         { sep: true },
         { label: "Close", kbd: `${MOD}W`, action: () => closeTab(tab.id) },
@@ -1198,12 +1335,14 @@ function renderResults() {
     rowState: (row) => (ed.news.has(row) ? "new" : ed.dels.has(row) ? "deleted" : undefined),
     parse: parseInput,
     onSelection: showSelection,
-    onView: viewValue,
     onCopy: (alt) => copySelection(alt ? !settings.copyHeaders : settings.copyHeaders),
     onMenu: gridMenu,
     onEdit: (row, c, value) => editCell(tab, item, row, c, value),
     onDelete: (rows) => deleteRows(tab, item, rows),
     onUndo: () => undoChange(tab, item),
+    onPaste: (text) => pasteCells(tab, item, text),
+    onClear: () => clearCells(tab, item),
+    onFill: (text, range) => fillCells(tab, item, text, range),
     onView2: (count) => {
       const f = $("grid-filter");
       if (f) f.classList.toggle("active", !!f.value.trim());
@@ -1461,6 +1600,105 @@ function editCell(tab, item, row, c, value) {
   if (onScreen(tab)) grid.fitColumn(c);
 }
 
+/**
+ * Change many cells in one step (a paste, or clearing the selection), undone in one step.
+ * cells: [{ row, c, value }]. Returns how many actually changed.
+ */
+function editCells(tab, item, cells) {
+  const ed = editState(tab);
+  const done = [];
+  for (const { row, c, value } of cells) {
+    const prev = row[c];
+    if ((prev == null) === (value == null) && (prev == null ? prev === value : String(prev) === String(value))) continue;
+    done.push({ row, c, prev });
+    setCell(ed, row, c, value);
+  }
+  if (!done.length) return 0;
+  ed.undo.push({ type: "cells", cells: done });
+  afterChange(tab, item);
+  if (onScreen(tab)) {
+    for (const c of new Set(done.map((d) => d.c))) grid.fitColumn(c);
+    grid.reportSelection();
+  }
+  return done.length;
+}
+
+/** Paste clipboard text over the selection, the way a spreadsheet does (see pasteTargets). */
+function pasteCells(tab, item, text) {
+  const ed = editState(tab);
+  if (!onScreen(tab) || !grid.plan || ed.busy) return;
+  const range = grid.range();
+  const block = parseClipboard(text);
+  if (!range || !block.length) return;
+  const { cells, clippedRows, clippedCols } = pasteTargets(block, range, grid.count, grid.columns.length);
+  const edits = [];
+  let skipped = 0;
+  for (const { r, c, text: t } of cells) {
+    const row = grid.row(r);
+    if (!grid.canEdit(row, c)) { skipped++; continue; }
+    edits.push({ row, c, value: parsePasted(t, grid.plan.cols[c]) });
+  }
+  const changed = editCells(tab, item, edits);
+  // Show what was pasted over as the selection.
+  if (cells.length > 1) {
+    const last = cells[cells.length - 1];
+    grid.sel = { ar: range.r1, ac: range.c1, fr: last.r, fc: last.c };
+    grid.render();
+    grid.reportSelection();
+  }
+  const notes = [];
+  if (skipped) notes.push(`${num(skipped)} can't be edited`);
+  if (clippedRows || clippedCols) notes.push("the rest didn't fit");
+  const pasted = edits.length;
+  if (!pasted) return toast(skipped ? (skipped === 1 ? "This cell can't be edited" : "These cells can't be edited") : "Nothing to paste");
+  toast(`Pasted ${num(pasted)} cell${pasted === 1 ? "" : "s"}${changed < pasted && !notes.length ? (changed ? ` (${num(changed)} changed)` : " (no changes)") : ""}${notes.length ? ` (${notes.join("; ")})` : ""}`, { duration: notes.length ? 4000 : 1600 });
+}
+
+/** Ctrl+V from the menu: read the clipboard ourselves. */
+async function pasteFromClipboard(tab, item) {
+  let text;
+  try {
+    text = await navigator.clipboard.readText();
+  } catch {
+    return toast(`Press ${MOD}V to paste`);
+  }
+  pasteCells(tab, item, text);
+  if (onScreen(tab)) grid.focus(); // (the menu took the focus: Ctrl+Z goes to the grid)
+}
+
+/** Set the selected cells to NULL (those that can be edited). */
+function clearCells(tab, item) {
+  const ed = editState(tab);
+  if (!onScreen(tab) || !grid.plan || ed.busy) return;
+  const s = grid.range();
+  if (!s) return;
+  const edits = [];
+  for (let r = s.r1; r <= s.r2; r++) {
+    const row = grid.row(r);
+    for (let c = s.c1; c <= s.c2; c++) if (grid.canEdit(row, c)) edits.push({ row, c, value: null });
+  }
+  editCells(tab, item, edits);
+}
+
+/** What was typed over a selection of several cells goes into every one that can be edited. */
+function fillCells(tab, item, text, s) {
+  const ed = editState(tab);
+  if (!onScreen(tab) || !grid.plan || ed.busy) return;
+  const edits = [];
+  let skipped = 0;
+  for (let r = s.r1; r <= s.r2; r++) {
+    const row = grid.row(r);
+    if (!row) continue;
+    for (let c = s.c1; c <= s.c2; c++) {
+      if (grid.canEdit(row, c)) edits.push({ row, c, value: parseInput(text, grid.plan.cols[c]) });
+      else skipped++;
+    }
+  }
+  if (!edits.length) return toast("These cells can't be edited");
+  const changed = editCells(tab, item, edits);
+  toast(`${changed ? `Changed ${num(changed)} cell${changed === 1 ? "" : "s"}` : "No changes"}${skipped ? ` (${num(skipped)} can't be edited)` : ""}`, { duration: skipped ? 4000 : 1600 });
+}
+
 function deleteRows(tab, item, rows) {
   const ed = editState(tab);
   if (ed.busy) return;
@@ -1502,6 +1740,13 @@ function undoChange(tab, item) {
     setCell(ed, u.row, u.c, u.prev);
     afterChange(tab, item);
     if (onScreen(tab)) grid.showRow(u.row);
+  } else if (u.type === "cells") {
+    for (let i = u.cells.length - 1; i >= 0; i--) setCell(ed, u.cells[i].row, u.cells[i].c, u.cells[i].prev);
+    afterChange(tab, item);
+    if (onScreen(tab)) {
+      grid.showRow(u.cells[0].row);
+      grid.reportSelection();
+    }
   } else if (u.type === "delete") {
     for (const row of u.rows) ed.dels.delete(row);
     for (const r of [...u.removed].sort((a, b) => a.index - b.index)) {
@@ -1646,7 +1891,9 @@ function showSelection(info) {
   if (!info || info.cells < 2) return (el.textContent = "");
   const fmt = (x) => (Number.isInteger(x) ? num(x) : x.toLocaleString(undefined, { maximumFractionDigits: 4 }));
   let t = `${num(info.rows)} × ${num(info.cols)} selected`;
-  if (info.numbers) t += ` · Sum ${fmt(info.sum)} · Avg ${fmt(info.avg)}`;
+  if (info.summing) t += " · Sum …";
+  // (The count says how many numbers went into the sum, when not every cell is one.)
+  else if (info.numbers) t += `${info.numbers < info.cells ? ` · Count ${num(info.numbers)}` : ""} · Sum ${fmt(info.sum)} · Avg ${fmt(info.avg)}`;
   el.textContent = t;
 }
 
@@ -1671,13 +1918,13 @@ function gridMenu(e, g) {
       { label: "Copy as INSERT", disabled: !s, action: async () => { if (await copyText(g.copyInserts(kind))) toast("Copied as INSERT statements", { duration: 1600 }); } },
       { label: "Copy Column Name", disabled: !s, action: () => copyText(g.columns[s.fc].name) },
       { sep: true },
-      { label: "View Value", icon: "doc", kbd: "Enter", disabled: !s, action: () => g.viewCell(s.fr, s.fc) },
       { label: "Select All", kbd: `${MOD}A`, action: () => g.selectAll() },
       ...(g.plan
         ? [
             { sep: true },
             { label: "Edit Cell", icon: "pencil", kbd: "F2", disabled: !s || !g.canEdit(g.row(s.fr), s.fc), action: () => g.startEdit(s.fr, s.fc) },
-            { label: "Set to NULL", kbd: `${MOD}Delete`, disabled: !s || !g.canEdit(g.row(s.fr), s.fc), action: () => editCell(tab, tab.result.items[tab.view], g.row(s.fr), s.fc, null) },
+            { label: "Paste", kbd: `${MOD}V`, disabled: !s, action: () => pasteFromClipboard(tab, tab.result.items[tab.view]) },
+            { label: "Set to NULL", kbd: `${MOD}Delete`, disabled: !s, action: () => { clearCells(tab, tab.result.items[tab.view]); g.focus(); } },
             { label: "Add Row", icon: "plus", action: () => addRow(tab, tab.result.items[tab.view]) },
             { label: g.selectedRows().length > 1 ? `Delete ${g.selectedRows().length} Rows` : "Delete Row", icon: "trash", danger: true, disabled: !g.selectedRows().length, action: () => deleteRows(tab, tab.result.items[tab.view], g.selectedRows()) },
             { label: `Apply${pendingCount(tab) ? ` ${num(pendingCount(tab))} Change${pendingCount(tab) === 1 ? "" : "s"}` : ""}`, icon: "check", disabled: !pendingCount(tab), action: () => applyChanges(tab, tab.result.items[tab.view]) },
@@ -1690,34 +1937,54 @@ function gridMenu(e, g) {
   );
 }
 
+/** The export menu. With several cells selected it offers them as well as every row. */
 function exportMenu(anchor) {
   if (!grid) return;
   const tab = activeTab();
   const kind = kindOf(tab.connection);
   const base = tab.title.replace(/[\\/:*?"<>|]+/g, " ").trim() || "result";
+  const sel = grid.selectionInfo();
+  const choice = !!sel && sel.cells > 1;
+  let part = false; // export only the selected cells
+  const range = () => (choice && part ? grid.range() : undefined);
+  const count = () => (choice && part ? sel.rows : grid.count);
+  const rowsText = (n) => `${num(n)} row${n === 1 ? "" : "s"}`;
+  const header = () => (choice && part ? `Export ${num(sel.rows)} selected row${sel.rows === 1 ? "" : "s"}` : `Export ${rowsText(grid.count)}`);
   const save = async (format, ext) => {
     try {
-      let text = grid.exportText(format, kind);
+      const n = count();
+      let text = grid.exportText(format, kind, range());
       if (format === "csv") text = "﻿" + text; // so Excel reads it as UTF-8
       const path = await api.saveText(null, `${base}.${ext}`, text);
-      if (path) toast(`Saved ${num(grid.count)} row${grid.count === 1 ? "" : "s"}`);
+      if (path) toast(`Saved ${rowsText(n)}`);
     } catch (e) {
       toast(errText(e), { error: true });
     }
   };
   const saveExcel = async () => {
     try {
-      const t = grid.exportTable();
-      const count = t.rows.length;
+      const n = count();
+      const t = grid.exportTable(range());
       const path = await api.exportXlsx(`${base}.xlsx`, t.columns, t.numeric, t.rows);
-      if (path) toast(`Saved ${num(count)} row${count === 1 ? "" : "s"} to Excel`);
+      if (path) toast(`Saved ${rowsText(n)} to Excel`);
     } catch (e) {
       toast(errText(e), { error: true, duration: 9000 });
     }
   };
+  const pick = (on) => (menu) => {
+    part = on;
+    menu.querySelector(".mh").textContent = header();
+  };
   showMenu(
     [
-      { header: `Export ${num(grid.count)} row${grid.count === 1 ? "" : "s"}` },
+      ...(choice
+        ? [
+            { label: `All Rows (${num(grid.count)})`, radio: "scope", checked: true, action: pick(false) },
+            { label: `Selection (${num(sel.rows)} × ${num(sel.cols)})`, radio: "scope", checked: false, action: pick(true) },
+            { sep: true },
+          ]
+        : []),
+      { header: header() },
       { label: "Excel (.xlsx)…", icon: "download", action: saveExcel },
       { label: "CSV…", action: () => save("csv", "csv") },
       { label: "Tab-Separated…", action: () => save("tsv", "tsv") },
@@ -1729,39 +1996,6 @@ function exportMenu(anchor) {
     anchor,
     { alignRight: anchor.right !== undefined }
   );
-}
-
-/** A cell's whole value in a window of its own (JSON is laid out to read). */
-function viewValue(value, column) {
-  let text = value == null ? "NULL" : String(value);
-  let pretty = false;
-  if (typeof value === "string" && /^\s*[[{]/.test(value) && value.length < 2_000_000) {
-    try {
-      text = JSON.stringify(JSON.parse(value), null, 2);
-      pretty = true;
-    } catch {}
-  }
-  const back = document.createElement("div");
-  back.className = "modal-back settings-back";
-  back.innerHTML = `<div class="modal viewer" role="dialog">
-    <h3>${esc(column.name || "Value")}<span class="sub">${esc(column.ty || "")}${value == null ? "" : ` · ${num(String(value).length)} characters`}${pretty ? " · formatted JSON" : ""}</span></h3>
-    <pre class="value${value == null ? " null" : ""}" tabindex="0"></pre>
-    <div class="actions"><button class="btn" data-act="copy">Copy</button><button class="btn primary" data-act="ok">Done</button></div></div>`;
-  back.querySelector("pre").textContent = text;
-  const close = () => {
-    back.classList.add("closing");
-    setTimeout(() => back.remove(), 170);
-    grid?.focus();
-  };
-  back.addEventListener("mousedown", (e) => e.target === back && close());
-  back.addEventListener("keydown", (e) => {
-    e.stopPropagation();
-    if (e.key === "Escape" || e.key === "Enter") { e.preventDefault(); close(); }
-  });
-  back.querySelector('[data-act="ok"]').onclick = close;
-  back.querySelector('[data-act="copy"]').onclick = async () => { if (await copyText(value == null ? "" : pretty ? text : String(value))) toast("Copied", { duration: 1400 }); };
-  document.body.appendChild(back);
-  back.querySelector('[data-act="ok"]').focus();
 }
 
 function bindResults() {
@@ -2055,6 +2289,8 @@ function bindKeys() {
       if (key === "F5" || (mod && (key === "r" || key === "p"))) e.preventDefault();
       if (key === "F3" || key === "F7") e.preventDefault();
       if (inDialog || $("app").hidden) return;
+      // Typing a query's name in its tab: the keys are the field's.
+      if (e.target.closest?.(".tab-edit")) return;
       closeMenu();
       if ((key === "F5" && e.shiftKey) || (mod && key === ".")) { stopEvent(); return stop(); }
       if (mod && key === "Enter" && e.shiftKey) { stopEvent(); return run({ current: true }); }

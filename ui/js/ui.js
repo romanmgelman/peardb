@@ -13,7 +13,7 @@ export function closeMenu() {
 }
 
 /**
- * items: [{label, icon, kbd, action, disabled, danger, checked, sep:true, header:"…", html:"…", submenu? }]
+ * items: [{label, icon, kbd, action, disabled, danger, checked, radio:"group", sep:true, header:"…", html:"…", submenu? }]
  * anchor: DOMRect-like {left, top, bottom, right} or {x, y}
  */
 export function showMenu(items, anchor, opts = {}) {
@@ -41,13 +41,24 @@ export function showMenu(items, anchor, opts = {}) {
     }
     const mi = document.createElement("div");
     mi.className = "mi" + (it.disabled ? " disabled" : "") + (it.danger ? " danger" : "") + (it.cls ? " " + it.cls : "");
-    const lead = it.checked !== undefined
-      ? `<span class="icon check">${it.checked ? ICONS.check : ""}</span>`
-      : it.icon ? icon(it.icon) : "";
+    const lead = it.radio
+      ? `<span class="radio"></span>`
+      : it.checked !== undefined
+        ? `<span class="icon check">${it.checked ? ICONS.check : ""}</span>`
+        : it.icon ? icon(it.icon) : "";
     mi.innerHTML = `${lead}<span>${esc(it.label)}</span>${it.kbd ? `<span class="kbd">${esc(it.kbd)}</span>` : ""}`;
+    if (it.radio) {
+      // One of a group of choices: picking it leaves the menu open.
+      mi.dataset.radio = it.radio;
+      mi.classList.toggle("on", !!it.checked);
+    }
     if (!it.disabled) {
       mi.addEventListener("click", (e) => {
         e.stopPropagation();
+        if (it.radio) {
+          for (const o of inner.querySelectorAll(".mi[data-radio]")) if (o.dataset.radio === it.radio) o.classList.toggle("on", o === mi);
+          return it.action?.(el);
+        }
         closeMenu();
         it.action?.();
       });

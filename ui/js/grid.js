@@ -32,7 +32,7 @@ export class Grid {
   /**
    * @param host element to fill
    * @param data { columns: [{name, ty, numeric}], rows: [[…]] }
-   * @param opts { onSelection(info), onView(value, column), onMenu(event, grid), nullText }
+   * @param opts { onSelection(info), onMenu(event, grid), nullText }
    */
   constructor(host, data, opts = {}) {
     this.host = host;
@@ -48,6 +48,7 @@ export class Grid {
     this.plan = null;
     this.marks = opts.marks || new WeakMap(); // row -> Set of changed column indexes
     this.editing = null;
+    this.sumRun = 0; // which adding-up of the selection is current (see sumSelection)
     this.numeric = this.columns.map((c, i) => (c.numeric == null ? this.sniffNumeric(i) : c.numeric));
     this.widths = this.columns.map((c, i) => this.autoWidth(i));
     this.build();
@@ -124,6 +125,12 @@ export class Grid {
       const cell = e.target.closest(".g-c");
       if (cell && !this.inSelection(+cell.dataset.r, +cell.dataset.c)) this.select(+cell.dataset.r, +cell.dataset.c);
       this.opts.onMenu?.(e, this);
+    });
+    // Ctrl+V in Modify mode. (The cell input, when open, takes its own paste.)
+    this.el.addEventListener("paste", (e) => {
+      if (!this.plan || e.target.closest?.(".g-edit")) return;
+      e.preventDefault();
+      this.opts.onPaste?.(e.clipboardData?.getData("text/plain") ?? "");
     });
   }
 
@@ -262,7 +269,14 @@ export class Grid {
   afterSelect(reveal = true) {
     if (reveal) this.reveal(this.sel.fr, this.sel.fc);
     this.render();
-    this.opts.onSelection?.(this.selectionInfo());
+    this.reportSelection();
+  }
+  /** Tell the status bar about the selection (again after its values change). */
+  reportSelection() {
+    const info = this.selectionInfo();
+    if (info && info.cells > 1) return this.sumSelection(info);
+    this.sumRun++;
+    this.opts.onSelection?.(info);
   }
   reveal(r, c) {
     const el = this.el;
@@ -273,31 +287,53 @@ export class Grid {
     if (x - this.numW < el.scrollLeft) el.scrollLeft = x - this.numW;
     else if (x + w > el.scrollLeft + el.clientWidth) el.scrollLeft = x + w - el.clientWidth;
   }
-  /** What the status bar says about the selection (with a sum when it's all numbers). */
+  /** The selection's size. */
   selectionInfo() {
     const s = this.range();
     if (!s) return null;
     const rows = s.r2 - s.r1 + 1, cols = s.c2 - s.c1 + 1;
-    const info = { rows, cols, cells: rows * cols };
-    if (info.cells > 1 && info.cells <= 200000) {
-      let sum = 0, cnt = 0, ok = true;
-      outer: for (let r = s.r1; r <= s.r2; r++) {
-        const row = this.row(r);
+    return { rows, cols, cells: rows * cols };
+  }
+
+  /**
+   * Add up the numbers in the selection, whatever its size, and report them with it:
+   * { numbers, sum, avg }. Text and NULLs are passed over, as a spreadsheet does. A big
+   * selection is added up a slice at a time (`summing` until it's done) so selecting
+   * stays quick; a newer selection takes over from one still being added up.
+   */
+  sumSelection(info) {
+    const run = ++this.sumRun;
+    const s = this.range();
+    const numeric = this.numeric;
+    let sum = 0, cnt = 0, r = s.r1;
+    const step = (budget) => {
+      const t0 = performance.now();
+      const last = Math.min(s.r2, this.count - 1);
+      while (r <= last) {
+        const row = this.row(r++);
         for (let c = s.c1; c <= s.c2; c++) {
           const v = row[c];
-          if (v == null) continue;
-          if (typeof v === "number" || (this.numeric[c] && NUMERIC_RE.test(v))) {
+          if (typeof v === "number") {
+            sum += v;
+            cnt++;
+          } else if (typeof v === "string" && numeric[c] && NUMERIC_RE.test(v)) {
             sum += Number(v);
             cnt++;
-          } else {
-            ok = false;
-            break outer;
           }
         }
+        if ((r & 127) === 0 && performance.now() - t0 > budget) return false;
       }
-      if (ok && cnt > 1) Object.assign(info, { sum, avg: sum / cnt, numbers: cnt });
-    }
-    return info;
+      return true;
+    };
+    const done = () => this.opts.onSelection?.(cnt ? { ...info, numbers: cnt, sum, avg: sum / cnt } : info);
+    if (step(info.cells <= 50000 ? Infinity : 6)) return done();
+    this.opts.onSelection?.({ ...info, summing: true });
+    const next = () => {
+      if (run !== this.sumRun) return;
+      if (step(10)) done();
+      else setTimeout(next, 0);
+    };
+    setTimeout(next, 0);
   }
 
   onMouseDown(e) {
@@ -319,8 +355,7 @@ export class Grid {
       // Second click of a double-click. (The first one redrew the rows, so the browser's
       // own "dblclick" event never lands on a cell.)
       const r = +cell.dataset.r, c = +cell.dataset.c;
-      // In Modify mode it edits the cell. Otherwise it only selects it: the whole value
-      // is a deliberate step away (Enter, or View Value in the menu).
+      // In Modify mode it edits the cell. Otherwise it only selects it.
       this.select(r, c);
       if (this.plan && this.canEdit(this.row(r), c)) this.startEdit(r, c);
       return;
@@ -381,17 +416,20 @@ export class Grid {
     const row = this.row(r);
     if (!row || !this.canEdit(row, c)) return false;
     this.cancelEdit();
-    this.select(r, c);
+    // Typing over a selection of several cells keeps it: Enter then fills all of them.
+    const s = this.range();
+    const fill = s && (s.r2 > s.r1 || s.c2 > s.c1) && r >= s.r1 && r <= s.r2 && c >= s.c1 && c <= s.c2 ? s : null;
+    if (!fill) this.select(r, c);
     const input = document.createElement("input");
     input.className = "g-edit" + (this.numeric[c] ? " num" : "");
     input.spellcheck = false;
     input.value = typed ?? (row[c] == null ? "" : String(row[c]));
     input.style.cssText = `left:${this.lefts[c]}px;top:${HEAD_H + r * ROW_H - this.shift()}px;width:${this.widths[c]}px;height:${ROW_H}px`;
     this.canvas.appendChild(input);
-    this.editing = { r, c, row, input };
+    this.editing = { r, c, row, input, fill, start: typed == null ? input.value : null };
     input.addEventListener("keydown", (e) => {
       e.stopPropagation();
-      if (e.key === "Enter") { e.preventDefault(); this.commitEdit(); }
+      if (e.key === "Enter") { e.preventDefault(); this.commitEdit(0, true); }
       else if (e.key === "Escape") { e.preventDefault(); this.cancelEdit(); }
       else if (e.key === "Tab") { e.preventDefault(); this.commitEdit(e.shiftKey ? -1 : 1); }
     });
@@ -411,8 +449,12 @@ export class Grid {
     this.focus();
   }
 
-  /** Take what was typed (through onEdit, which keeps it until it is applied). */
-  commitEdit(move = 0) {
+  /**
+   * Take what was typed (through onEdit, which keeps it until it is applied).
+   * `fill` (Enter): with several cells selected, what was typed goes into all of them.
+   * Tab and clicking away only ever change the one cell.
+   */
+  commitEdit(move = 0, fill = false) {
     const ed = this.editing;
     if (!ed) return;
     this.editing = null;
@@ -420,6 +462,11 @@ export class Grid {
     ed.input.remove();
     this.focus();
     const col = this.plan?.cols[ed.c];
+    if (fill && ed.fill) {
+      // (Enter on a value that was opened and left alone changes nothing.)
+      if (text !== ed.start) this.opts.onFill?.(text, ed.fill);
+      return;
+    }
     if (col) {
       const value = this.opts.parse ? this.opts.parse(text, col) : text;
       const old = ed.row[ed.c];
@@ -500,9 +547,9 @@ export class Grid {
         this.opts.onDelete?.(this.selectedRows());
         return used();
       }
-      if (e.key === "Delete" && mod && this.canEdit(row, s.fc)) {
-        // Ctrl+Delete: set the cell to NULL.
-        if (row[s.fc] !== null) this.opts.onEdit?.(row, s.fc, null);
+      if (e.key === "Delete" && mod) {
+        // Ctrl+Delete: set the selected cells to NULL.
+        this.opts.onClear?.();
         return used();
       }
       return false;
@@ -512,10 +559,6 @@ export class Grid {
       return used();
     }
     return false;
-  }
-
-  viewCell(r, c) {
-    this.opts.onView?.(this.row(r)[c], this.columns[c]);
   }
 
   onKey(e) {
@@ -539,12 +582,6 @@ export class Grid {
       case "PageUp": return go(fr - page, fc);
       case "Home": return go(mod ? 0 : fr, 0);
       case "End": return go(mod ? this.count - 1 : fr, this.columns.length - 1);
-      case "Enter":
-        if (s) {
-          e.preventDefault();
-          this.viewCell(s.fr, s.fc);
-        }
-        return;
     }
     if (mod && e.key.toLowerCase() === "a") {
       e.preventDefault();
@@ -630,9 +667,11 @@ export class Grid {
     if (reset) {
       this.sel = null;
       this.el.scrollTop = 0;
+      this.sumRun++;
       this.opts.onSelection?.(null);
     } else if (this.sel && Math.max(this.sel.ar, this.sel.fr) >= this.count) {
       this.sel = null;
+      this.sumRun++;
       this.opts.onSelection?.(null);
     }
     this.layout();
@@ -674,17 +713,25 @@ export class Grid {
     return lines.join("\n");
   }
 
-  /** Everything in view (after filter and sort), for a spreadsheet: names, which columns are numbers, the rows. */
-  exportTable() {
-    const rows = [];
-    for (let r = 0; r < this.dataCount; r++) rows.push(this.row(r).map((v) => v ?? null));
-    return { columns: this.columns.map((c) => c.name), numeric: this.numeric.map(Boolean), rows };
+  /** What an export covers: the given part { r1, r2, c1, c2 }, or everything in view (after filter and sort). */
+  exportRange(range) {
+    const all = { r1: 0, r2: this.dataCount - 1, c1: 0, c2: this.columns.length - 1 };
+    return range ? { r1: range.r1, r2: Math.min(range.r2, all.r2), c1: range.c1, c2: Math.min(range.c2, all.c2) } : all;
   }
 
-  /** Everything in view (after filter and sort) as csv | tsv | json | sql. */
-  exportText(format, kind) {
-    const n = this.dataCount, cols = this.columns;
-    if (format === "sql") return this.inserts(kind, "table_name", 0, n - 1, 0, cols.length - 1) + "\n";
+  /** For a spreadsheet: names, which columns are numbers, the rows (see exportRange). */
+  exportTable(range) {
+    const { r1, r2, c1, c2 } = this.exportRange(range);
+    const rows = [];
+    for (let r = r1; r <= r2; r++) rows.push(this.row(r).slice(c1, c2 + 1).map((v) => v ?? null));
+    return { columns: this.columns.slice(c1, c2 + 1).map((c) => c.name), numeric: this.numeric.slice(c1, c2 + 1).map(Boolean), rows };
+  }
+
+  /** As csv | tsv | json | sql (see exportRange). */
+  exportText(format, kind, range) {
+    const { r1, r2, c1, c2 } = this.exportRange(range);
+    const cols = this.columns.slice(c1, c2 + 1);
+    if (format === "sql") return this.inserts(kind, "table_name", r1, r2, c1, c2) + "\n";
     if (format === "json") {
       // Column names can repeat (joins): later ones get a number.
       const seen = {};
@@ -694,10 +741,10 @@ export class Grid {
         return seen[base] > 1 ? `${base}_${seen[base]}` : base;
       });
       const out = [];
-      for (let r = 0; r < n; r++) {
+      for (let r = r1; r <= r2; r++) {
         const row = this.row(r);
         const o = {};
-        for (let c = 0; c < keys.length; c++) o[keys[c]] = row[c] ?? null;
+        for (let c = 0; c < keys.length; c++) o[keys[c]] = row[c1 + c] ?? null;
         out.push(o);
       }
       return JSON.stringify(out, null, 2) + "\n";
@@ -709,7 +756,7 @@ export class Grid {
       return s.includes(sep) || s.includes('"') || s.includes("\n") || s.includes("\r") ? `"${s.replace(/"/g, '""')}"` : s;
     };
     const lines = [cols.map((c) => q(c.name)).join(sep)];
-    for (let r = 0; r < n; r++) lines.push(this.row(r).map(q).join(sep));
+    for (let r = r1; r <= r2; r++) lines.push(this.row(r).slice(c1, c2 + 1).map(q).join(sep));
     return lines.join("\r\n") + "\r\n";
   }
 }
